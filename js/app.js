@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 25';
+  const APP_VERSION = '1 Dec 2026 · 26';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -116,6 +116,32 @@
     if (rendering) { setTimeout(render, 0); return; }
     rendering = true;
     try { renderNow(); } finally { rendering = false; }
+    saveSession();
+  }
+
+  // Stay signed in until the person taps Log out: survives the back button, switching apps,
+  // the phone closing the app in the background, and reloads. The unsaved order is kept too.
+  // Owner/manager sessions still lock after 15 minutes without use, so the tablet is not left open as owner.
+  const SESSION_KEY = 'nomnomgo-session';
+  const MGR_IDLE_MS = 15 * 60 * 1000;
+  function saveSession() {
+    try {
+      if (!UI.user) { localStorage.removeItem(SESSION_KEY); return; }
+      localStorage.setItem(SESSION_KEY, JSON.stringify({ userId: UI.user.id, screen: UI.screen, cat: UI.cat, ticket: UI.ticket, at: Date.now() }));
+    } catch (e) { /* storage full or blocked: nothing to do */ }
+  }
+  function restoreSession() {
+    try {
+      const s = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+      if (!s) return;
+      const who = D.staff.find((p) => p.id === s.userId && p.active !== false);
+      if (!who) return localStorage.removeItem(SESSION_KEY);
+      if (who.role === 'manager' && Date.now() - (s.at || 0) > MGR_IDLE_MS) return localStorage.removeItem(SESSION_KEY);
+      UI.user = who;
+      UI.screen = s.screen || 'register';
+      if (s.cat && catById(s.cat)) UI.cat = s.cat;
+      if (s.ticket && Array.isArray(s.ticket.lines)) UI.ticket = s.ticket;
+    } catch (e) { /* ignore a damaged session */ }
   }
 
   const MANAGER_SCREENS = ['receipts', 'reports', 'items', 'settings'];
@@ -280,10 +306,9 @@
       </div>
       <div class="cartbar ${t.lines.length ? '' : 'empty-cart'}">
         ${t.lines.length ? `<div class="cart-sum">${t.table ? `<span class="chip">${cardLabel(esc(t.table), t)}</span>` : ''}<span class="txt">${esc(t.lines.map((l) => `${l.qty}× ${l.name}`).join(' · '))}</span></div>` : ''}
-        <div class="cart-btns">
-          <button class="cart-open" data-a="cart" ${t.lines.length ? '' : 'disabled'}>Order <span class="count">${count}</span></button>
-          <button class="pay-btn" data-a="pay-now" ${t.lines.length ? '' : 'disabled'}><span>PAY</span><span>${money(due)}</span></button>
-        </div>
+        <button class="view-order" data-a="cart" ${t.lines.length ? '' : 'disabled'}>
+          <span class="count">${count}</span><span class="lbl">${t.lines.length ? 'View order' : 'No items yet'}</span><span class="sum">${money(due)}</span>
+        </button>
       </div>
       <div class="ticket ${UI.cartOpen ? 'open' : ''}">
         <div class="ticket-head">
@@ -307,7 +332,6 @@
         <div class="totals">
           ${tot.discount || tot.vatExempt ? `<div class="r"><span>Subtotal</span><span>${money(tot.subtotal)}</span></div>` : ''}${tot.vatExempt ? `<div class="r"><span>${esc(s.taxLabel)} exempt (SC/PWD)</span><span>−${money(tot.vatExempt)}</span></div>` : ''}${tot.discount ? `<div class="r"><span>${discountLabel(t)}</span><span>−${money(tot.discount)}</span></div>` : ''}
           ${tot.service ? `<div class="r"><span>Service charge ${s.serviceRate}%</span><span>${money(tot.service)}</span></div>` : ''}
-          ${tot.gst ? `<div class="r muted"><span>${esc(s.taxLabel)} ${s.gstRate}%${tot.gstInclusive ? ' (included)' : ''}</span><span>${money(tot.gst)}</span></div>` : ''}
           ${t.payments.length ? `<div class="r"><span>Paid</span><span>${money(Calc.paid(t))}</span></div>` : ''}
           <div class="r grand"><span>${t.payments.length ? 'Balance' : 'Total'}</span><span>${money(t.payments.length ? balanceOf(t) : tot.total)}</span></div>
         </div>
@@ -1380,7 +1404,6 @@
     },
     'end-override'() { UI.override = null; UI.screen = 'register'; UI.modal = null; render(); },
     cat(v) { UI.cat = v; UI.search = ''; UI.searchOpen = false; render(); },
-    'pay-now'() { A.charge(); },
     'search-toggle'() {
       UI.searchOpen = !(UI.searchOpen || UI.search.trim());
       UI.search = '';
@@ -1911,6 +1934,19 @@
     if (ev && ev.statusOnly && UI.screen !== 'settings') return;
     UI._keepScroll = true; render();
   }
+  restoreSession();
+  // Android back button: close the open popup or order sheet instead of leaving the app.
+  try {
+    history.replaceState({ nng: 'base' }, '');
+    history.pushState({ nng: 'app' }, '');
+    window.addEventListener('popstate', () => {
+      if (UI.modal) { UI.modal = null; render(); }
+      else if (UI.cartOpen) { UI.cartOpen = false; render(); }
+      else if (UI.user && !isMgr() && UI.screen !== 'register' && !isKitchen() && openShift()) { UI.screen = 'register'; render(); }
+      history.pushState({ nng: 'app' }, '');
+    });
+  } catch (e) { /* history not available */ }
+  render();
   if (self.Sync) Sync.start(D, onSync);
   window.addEventListener('storage', (e) => {
     if (e.key !== Store.KEY || !e.newValue) return;
