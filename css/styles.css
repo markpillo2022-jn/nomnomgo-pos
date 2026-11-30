@@ -327,3 +327,25 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
 /* Dining options on the ticket: 2 per row so 4 options stay readable */
 .ticket-head .seg { flex-wrap: wrap; }
 .ticket-head .seg button { flex: 1 1 40%; padding: 9px 6px; }
+
+/* Kitchen board */
+.role-pick button:nth-child(2) { background: #343a40; color: #fff; }
+.kboard { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.kcol h3 { margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
+.kcol h3 .count { background: #343a40; color: #fff; border-radius: 20px; padding: 1px 10px; font-size: 14px; }
+.kcol-new h3 .count { background: var(--bad); }
+.kcol-preparing h3 .count { background: #f08c00; }
+.kcol-ready h3 .count { background: var(--ok); }
+.kcol .kticket { margin-bottom: 10px; }
+.kempty { color: var(--muted); padding: 14px; text-align: center; border: 2px dashed var(--line); border-radius: 12px; }
+.kticket.k-new { box-shadow: 0 0 0 3px var(--bad); animation: pulse 1.2s infinite; }
+.kticket.k-new header { background: var(--bad); }
+.kticket.k-preparing header { background: #f08c00; }
+.kticket.k-ready header { background: var(--ok); }
+.kticket header .timer { background: rgba(0,0,0,.25); border-radius: 8px; padding: 0 8px; font-variant-numeric: tabular-nums; }
+.ksteps { font-size: 12px; color: var(--muted); padding: 6px 14px 0; }
+.kalert { background: var(--bad); color: #fff; font-weight: 800; font-size: 20px; padding: 12px 16px; border-radius: 12px; margin-bottom: 12px; text-align: center; animation: pulse 1.2s infinite; }
+.card-tile.pending.ready { background: #ebfbee; border-color: var(--ok); }
+.card-tile.pending.ready .s { color: var(--ok); }
+@media (max-width: 900px) { .kboard { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .kboard { grid-template-columns: 1fr; } }

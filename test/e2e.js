@@ -92,21 +92,27 @@ const path = require('path');
 
   // Card 5 is paid but still preparing; card 3 is unpaid
   await click('[data-a=nav][data-v=tickets]');
-  if (!(await page.textContent('.card-tile.pending[data-v="5"]')).includes('to serve')) throw new Error('card 5 should be waiting to serve');
+  if (!(await page.textContent('.card-tile.pending[data-v="5"]')).includes('Kitchen: New')) throw new Error('card 5 should show kitchen status New');
   if (!(await page.$('.card-tile.unpaid[data-v="3"]'))) throw new Error('card 3 should be not paid');
   if (!(await page.textContent('.card-tile[data-v="8"]')).includes('Take out')) throw new Error('card 8 should be take out');
   await shot('05c-cards');
 
   // Kitchen
   await click('[data-a=nav][data-v=kitchen]');
-  const kt = await page.$$('.kticket');
-  if (kt.length !== 3) throw new Error('kitchen tickets ' + kt.length);
+  const kt = await page.$$('.kcol-new .kticket');
+  if (kt.length !== 2) throw new Error('kitchen should only get the 2 paid orders, got ' + kt.length); // card 3 is not paid yet
   await shot('06-kitchen');
-  await click('.kticket [data-a=k-done]');
-  await click('.kticket [data-a=k-done]');
-  await click('.kticket [data-a=k-done]'); // all done: card 5 frees, card 3 stays (unpaid)
+  // New -> Waiting -> Preparing -> Ready for the first; the second is only accepted
+  await click('.kcol-new [data-a=k-step]');
+  await click('.kcol-new [data-a=k-step]');
+  await click('.kcol-waiting [data-a=k-step]');
+  await click('.kcol-preparing [data-a=k-step]');
+  if ((await page.$$('.kcol-ready .kticket')).length !== 1 || (await page.$$('.kcol-waiting .kticket')).length !== 1) throw new Error('kitchen steps');
+  if (!(await page.textContent('.kcol-ready .ksteps')).includes('Ready')) throw new Error('ready time should be logged');
+  await shot('06b-kitchen-steps');
   await click('[data-a=nav][data-v=tickets]');
-  if (!(await page.$('.card-tile.pending[data-v="5"]'))) throw new Error('kitchen done should not complete the order');
+  if (!(await page.$('.card-tile.pending[data-v="5"]'))) throw new Error('kitchen ready should not complete the order');
+  if (!/Kitchen: (Ready|Waiting)/.test(await page.textContent('.card-tile[data-v="5"]'))) throw new Error('cashier should see kitchen status');
   await click('[data-a=table-tile][data-v="5"]');
   await click('[data-a=free-card]');
   await click('[data-a=table-tile][data-v="8"]');

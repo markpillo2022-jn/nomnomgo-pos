@@ -9,7 +9,7 @@
     const menu = JSON.parse(JSON.stringify(root.DEFAULT_MENU || { categories: [], groups: [], items: [] }));
     const categories = menu.categories, items = menu.items, groups2 = menu.groups;
     return {
-      version: 5,
+      version: 6,
       settings: {
         businessName: 'NomNomGo',
         address: '',
@@ -38,10 +38,13 @@
         printReceiptAuto: true,
         printKitchen: true,
         openDrawer: false,
+        kitchenOnlyPaid: true,
+        quickSkipsKitchen: true,
       },
       staff: [
         { id: 's_owner', name: 'Owner', pin: '1234', role: 'manager' },
         { id: 's_cashier', name: 'Cashier', pin: '0000', role: 'cashier' },
+        { id: 's_kitchen', name: 'Kitchen', pin: '5555', role: 'kitchen' },
       ],
       categories, groups: groups2, items,
       orders: [],
@@ -86,6 +89,12 @@
           if (!o.some((x) => /quick/i.test(x))) { const i = o.findIndex((x) => /take/i.test(x)); o.splice(i >= 0 ? i + 1 : o.length, 0, 'Quick order'); }
           d.settings.diningOptions = o;
           d.version = 5;
+        }
+        if (d.version < 6) { // Kitchen login and kitchen steps
+          if (!d.staff.some((x) => x.role === 'kitchen')) d.staff.push({ id: 's_kitchen', name: 'Kitchen', pin: '5555', role: 'kitchen' });
+          if (d.settings.kitchenOnlyPaid === undefined) d.settings.kitchenOnlyPaid = true;
+          if (d.settings.quickSkipsKitchen === undefined) d.settings.quickSkipsKitchen = true;
+          d.version = 6;
         }
         return d;
       }

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 20';
+  const APP_VERSION = '1 Dec 2026 · 21';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -35,6 +35,10 @@
   UI.ticket = newTicket();
 
   const isMgr = () => UI.user && UI.user.role === 'manager';
+  const isKitchen = () => UI.user && UI.user.role === 'kitchen';
+  // Kitchen steps: new (just paid, phone rings) -> waiting (accepted, in the queue) -> preparing -> ready -> done (cashier tapped Completed)
+  const K_STEPS = { new: 'New', waiting: 'Waiting', preparing: 'Preparing', ready: 'Ready', done: 'Done' };
+  const kitchenOf = (o) => D.kitchen.filter((k) => k.orderId === o.id).sort((a, b) => a.createdAt - b.createdAt).pop();
   const settings = () => D.settings;
   const calcSettings = () => ({ gstRate: +D.settings.gstRate || 0, gstInclusive: !!D.settings.gstInclusive, serviceRate: +D.settings.serviceRate || 0, serviceOnTakeaway: !!D.settings.serviceOnTakeaway });
   const calcType = (o) => (/dine/i.test(o.type) ? 'dine-in' : 'takeaway');
@@ -140,7 +144,8 @@
     if (!UI.user) { app.innerHTML = loginView(); renderModal(); return; }
     const screens = { register: registerView, tickets: ticketsView, kitchen: kitchenView, receipts: receiptsView, shift: shiftView, reports: reportsView, items: itemsView, settings: settingsView };
     if (UI.override && Date.now() > UI.override.until) UI.override = null;
-    if (!isMgr()) {
+    if (isKitchen()) UI.screen = 'kitchen';
+    else if (!isMgr()) {
       if (!['register', 'shift', 'tickets'].includes(UI.screen)) UI.screen = 'register';
       if (!openShift() && !(UI.modal && UI.modal.type === 'shiftClosed')) UI.screen = 'shift';
     }
@@ -156,6 +161,15 @@
 
   function topbar() {
     const open = openOrders().length;
+    if (isKitchen()) {
+      return `<div class="topbar">
+        <div class="logo">NomNom<span>Go</span></div>
+        <button class="nav-btn active">Kitchen</button>
+        <div class="spacer"></div>
+        <span class="who"><i class="offline-dot ${navigator.onLine ? '' : 'off'}"></i>${esc(UI.user.name)}</span>
+        <button class="nav-btn" data-a="logout">Log out</button>
+      </div>`;
+    }
     if (!isMgr()) {
       const sh = openShift();
       return `<div class="topbar cashier">
@@ -193,6 +207,7 @@
         <div class="muted" style="margin:6px 0 18px">Who is logging in?</div>
         <div class="role-pick">
           <button data-a="login-role" data-v="cashier"><span class="ic">🧾</span>Cashier</button>
+          <button data-a="login-role" data-v="kitchen"><span class="ic">🍳</span>Kitchen</button>
           <button data-a="login-role" data-v="manager"><span class="ic">🔑</span>Owner / Manager</button>
         </div>
         <div class="muted" style="font-size:12px;margin-top:14px">Version ${APP_VERSION}</div>
@@ -203,7 +218,7 @@
     return `<div class="login"><div class="login-box">
       <button class="btn small ghost login-back" data-a="login-role" data-v="">‹ Back</button>
       <h1>NomNom<span>Go</span></h1>
-      <div style="font-weight:700;margin-top:4px">${UI.loginRole === 'manager' ? 'Owner / Manager login' : 'Cashier login'}</div>
+      <div style="font-weight:700;margin-top:4px">${UI.loginRole === 'manager' ? 'Owner / Manager login' : UI.loginRole === 'kitchen' ? 'Kitchen login' : 'Cashier login'}</div>
       <div class="muted">Enter your 4-digit PIN</div>
       <div class="dots" id="dots">${dots}</div>
       <div class="pad">${keys.map((k) => `<button data-a="pin" data-v="${k}">${k}</button>`).join('')}</div>
@@ -275,7 +290,7 @@
         </div>
         <div class="ticket-actions">
           <button class="btn" data-a="clear-ticket">${t.id ? 'Close' : t.lines.length ? 'Cancel' : 'Clear'}</button>
-          <button class="btn" data-a="save-ticket" ${t.lines.length ? '' : 'disabled'}>Save &amp; send</button>
+          <button class="btn" data-a="save-ticket" ${t.lines.length ? '' : 'disabled'}>${s.kitchenOnlyPaid ? 'Save, pay later' : 'Save &amp; send'}</button>
           <button class="btn primary big charge" data-a="charge" ${t.lines.length ? '' : 'disabled'}>Charge ${money(t.payments.length ? balanceOf(t) : tot.total)}</button>
         </div>
       </div>
@@ -323,7 +338,9 @@
     }
     // Send any new lines to the kitchen.
     const unsent = t.lines.filter((l) => !l.sent);
-    if (unsent.length && !opts.noKitchen) {
+    const s = settings();
+    const toKitchen = !opts.noKitchen && (opts.paying || !s.kitchenOnlyPaid) && !(isQuick(t) && s.quickSkipsKitchen);
+    if (unsent.length && toKitchen) {
       const k = {
         id: uid('k_'), orderId: o.id, no: o.no, type: t.type, table: t.table, customer: t.customer, createdAt: now, status: 'new',
         lines: unsent.map((l) => ({ qty: l.qty, name: l.name, variant: l.variant, mods: l.mods.map((m) => m.name), note: l.note, done: false })),
@@ -347,7 +364,7 @@
   }
 
   function finishPayment() {
-    const o = saveTicket();
+    const o = saveTicket({ paying: true });
     o.status = 'paid';
     o.paidAt = Date.now();
     if (o.discount) audit(o.discount.kind === 'sc' ? 'Senior/PWD discount' : 'Discount', `${orderNo(o)}: ${discountLabel(o)}${o.discount.idNo ? ' · ID ' + o.discount.idNo : ''}`, totalsOf(o).discount + (totalsOf(o).vatExempt || 0));
@@ -400,8 +417,10 @@
       if (!o) return `<button class="card-tile free" data-a="table-tile" data-v="${c}"><div class="lbl">&nbsp;</div><div class="t">${c}</div><div class="s">Free</div></button>` + quickAfter(c);
       const unpaid = o.status === 'open';
       const done = !!o.servedAt || !(o.status === 'open' || o.status === 'paid');
-      const cls = unpaid ? 'pending unpaid' : done ? 'done ' + typeClass(o.type) : 'pending';
-      const status = unpaid ? 'Not paid' : done ? `Completed ✓` : 'Paid · to serve';
+      const ktc = !unpaid && !done ? kitchenOf(o) : null;
+      const cls = unpaid ? 'pending unpaid' : done ? 'done ' + typeClass(o.type) : 'pending' + (ktc && ktc.status === 'ready' ? ' ready' : '');
+      const kt = !unpaid && !done ? kitchenOf(o) : null;
+      const status = unpaid ? 'Not paid' : done ? `Completed ✓` : kt ? `Kitchen: ${K_STEPS[kt.status || 'new']}` : 'Paid · to serve';
       return `<button class="card-tile ${cls}" data-a="table-tile" data-v="${c}">
         <div class="lbl">${esc(o.type)}</div>
         <div class="t">${esc(cardTag(c, o))}</div>
@@ -430,23 +449,28 @@
 
   function kitchenView() {
     const active = D.kitchen.filter((t) => t.status !== 'done').sort((a, b) => a.createdAt - b.createdAt);
-    const recent = D.kitchen.filter((t) => t.status === 'done').sort((a, b) => b.doneAt - a.doneAt).slice(0, 1)[0];
-    const now = Date.now();
-    return `<div class="page">
-      <div class="row"><h2 class="grow">Kitchen orders</h2>${recent ? `<button class="btn small ghost" data-a="k-recall" data-v="${recent.id}">Recall last bumped (${orderNo(recent)})</button>` : ''}</div>
-      <div class="kds">${active.map((t) => {
-        const mins = Math.floor((now - t.createdAt) / 60000);
-        const cls = mins >= 15 ? 'late' : mins >= 8 ? 'warm' : '';
-        return `<div class="kticket ${cls}">
-          <header><span>${t.table ? cardLabel(esc(t.table), D.orders.find((o) => o.id === t.orderId)) + ' · ' : ''}${esc(t.type)}</span><span>${mins} min</span></header>
-          ${t.customer ? `<div style="padding:6px 14px" class="muted">${esc(t.customer)}</div>` : ''}
-          <ul>${t.lines.map((l, i) => `<li class="${l.done ? 'done' : ''}" data-a="k-line" data-v="${t.id}" data-i="${i}">
-            <strong>${l.qty}×</strong> ${esc(l.name)}${l.variant && l.variant !== 'Regular' ? ` (${esc(l.variant)})` : ''}
-            ${l.mods.length ? `<div class="mods">${l.mods.map(esc).join(', ')}</div>` : ''}
-            ${l.note ? `<div class="note">“${esc(l.note)}”</div>` : ''}</li>`).join('')}</ul>
-          <footer><button class="btn ok" style="width:100%" data-a="k-done" data-v="${t.id}">Done</button></footer>
-        </div>`;
-      }).join('') || '<div class="empty">No orders waiting. 🍗</div>'}</div>
+    const col = (st) => active.filter((t) => (t.status || 'new') === st);
+    const next = { new: ['k-step', 'waiting', 'Accept'], waiting: ['k-step', 'preparing', 'Start preparing'], preparing: ['k-step', 'ready', 'Ready ✓'] };
+    const ticket = (t) => {
+      const o = D.orders.find((x) => x.id === t.orderId);
+      const st = t.status || 'new';
+      const nx = next[st];
+      const since = st === 'new' ? t.createdAt : st === 'waiting' ? t.acceptedAt : st === 'preparing' ? t.prepAt : t.readyAt;
+      return `<div class="kticket k-${st}">
+        <header><span>${t.table ? cardLabel(esc(t.table), o) : o && isQuick(o) ? 'Quick ' + quickNo(o) : orderNo(t)} · ${esc(t.type)}</span><span class="timer" data-since="${t.createdAt}">${clock(Date.now() - t.createdAt)}</span></header>
+        ${t.customer ? `<div style="padding:6px 14px" class="muted">${esc(t.customer)}</div>` : ''}
+        <ul>${t.lines.map((l, i) => `<li class="${l.done ? 'done' : ''}" data-a="k-line" data-v="${t.id}" data-i="${i}">
+          <strong>${l.qty}×</strong> ${esc(l.name)}${l.variant && l.variant !== 'Regular' ? ` (${esc(l.variant)})` : ''}
+          ${l.mods.length ? `<div class="mods">${l.mods.map(esc).join(', ')}</div>` : ''}
+          ${l.note ? `<div class="note">“${esc(l.note)}”</div>` : ''}</li>`).join('')}</ul>
+        <div class="ksteps">Paid ${fmtTime(t.createdAt)}${t.acceptedAt ? ` · Accepted ${fmtTime(t.acceptedAt)}` : ''}${t.prepAt ? ` · Preparing ${fmtTime(t.prepAt)}` : ''}${t.readyAt ? ` · Ready ${fmtTime(t.readyAt)}` : ''}</div>
+        <footer>${nx ? `<button class="btn ${st === 'preparing' ? 'ok' : 'primary'} big" style="width:100%" data-a="${nx[0]}" data-v="${t.id}" data-s="${nx[1]}">${nx[2]}</button>` : `<div class="muted" style="text-align:center;padding:6px">Waiting for the cashier to hand it over</div>`}</footer>
+      </div>`;
+    };
+    const column = (st, title) => `<div class="kcol kcol-${st}"><h3>${title} <span class="count">${col(st).length}</span></h3>${col(st).map(ticket).join('') || '<div class="kempty">None</div>'}</div>`;
+    return `<div class="page kitchen-page">
+      ${col('new').length ? `<div class="kalert">🔔 ${col('new').length} new order${col('new').length > 1 ? 's' : ''}! Tap Accept.</div>` : ''}
+      <div class="kboard">${column('new', 'New')}${column('waiting', 'Waiting')}${column('preparing', 'Preparing')}${column('ready', 'Ready')}</div>
     </div>`;
   }
 
@@ -777,8 +801,8 @@
         <div class="stat"><div class="k">Quick orders</div><div class="v">${quick.n}</div><div class="muted">no waiting time</div></div>
         <div class="stat"><div class="k">Paid, not marked completed</div><div class="v">${waiting}</div></div>
       </div>
-      ${list.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Card</th><th>Order</th><th>Type</th><th>Ordered</th><th>Paid</th><th>Served</th><th class="num">Time taken</th></tr></thead><tbody>
-      ${list.slice().reverse().map((o) => `<tr><td><strong>${esc(cardTag(o.table, o) || '-')}</strong></td><td>${orderNo(o)}</td><td><span class="pill type-${typeClass(o.type)}">${esc(o.type)}</span></td><td>${fmtTime(o.createdAt)}</td><td>${o.paidAt ? fmtTime(o.paidAt) : '-'}</td><td>${fmtTime(o.servedAt)}</td><td class="num"><strong>${isQuick(o) ? '-' : mins(o.servedAt - o.createdAt)}</strong></td></tr>`).join('')}
+      ${list.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Card</th><th>Order</th><th>Type</th><th>Ordered</th><th>Paid</th><th>Accepted</th><th>Preparing</th><th>Ready</th><th>Served</th><th class="num">Time taken</th></tr></thead><tbody>
+      ${list.slice().reverse().map((o) => `<tr><td><strong>${esc(cardTag(o.table, o) || '-')}</strong></td><td>${orderNo(o)}</td><td><span class="pill type-${typeClass(o.type)}">${esc(o.type)}</span></td><td>${fmtTime(o.createdAt)}</td><td>${o.paidAt ? fmtTime(o.paidAt) : '-'}</td>${(() => { const k = kitchenOf(o) || {}; return `<td>${k.acceptedAt ? fmtTime(k.acceptedAt) : '-'}</td><td>${k.prepAt ? fmtTime(k.prepAt) : '-'}</td><td>${k.readyAt ? fmtTime(k.readyAt) : '-'}</td>`; })()}<td>${fmtTime(o.servedAt)}</td><td class="num"><strong>${isQuick(o) ? '-' : mins(o.servedAt - o.createdAt)}</strong></td></tr>`).join('')}
       </tbody></table></div>` : '<p class="muted">No orders marked completed in this period.</p>'}</div>`;
   }
 
@@ -922,7 +946,7 @@
       </div>
       <div class="card"><div class="row"><h3 class="grow" style="margin:0">Staff</h3><button class="btn small primary" data-a="edit-staff" data-v="">+ Add staff</button></div>
         <table><thead><tr><th>Name</th><th>Role</th><th>PIN</th></tr></thead><tbody>
-        ${D.staff.map((p) => `<tr data-a="edit-staff" data-v="${p.id}"><td>${esc(p.name)}</td><td>${p.role === 'manager' ? 'Manager (full access)' : 'Cashier'}</td><td>••••</td></tr>`).join('')}
+        ${D.staff.map((p) => `<tr data-a="edit-staff" data-v="${p.id}"><td>${esc(p.name)}</td><td>${p.role === 'manager' ? 'Manager (full access)' : p.role === 'kitchen' ? 'Kitchen' : 'Cashier'}</td><td>••••</td></tr>`).join('')}
         </tbody></table></div>
       <div class="card"><h3 style="margin-top:0">Data on this tablet</h3>
         <p class="muted">Everything is stored on this tablet and works without internet. Export a backup regularly (e.g. weekly) and keep it in Google Drive.</p>
@@ -1124,7 +1148,7 @@
     return modalShell(p.id ? 'Edit staff' : 'New staff', `
       <label class="f">Name<input id="es-name" value="${esc(p.name)}"></label>
       <label class="f">4-digit PIN<input id="es-pin" inputmode="numeric" maxlength="4" value="${esc(p.pin)}"></label>
-      <label class="f">Role<select id="es-role"><option value="cashier" ${p.role === 'cashier' ? 'selected' : ''}>Cashier: sell, open tickets, kitchen, shift</option><option value="manager" ${p.role === 'manager' ? 'selected' : ''}>Manager: everything incl. reports, menu, refunds</option></select></label>`,
+      <label class="f">Role<select id="es-role"><option value="cashier" ${p.role === 'cashier' ? 'selected' : ''}>Cashier: register, orders, shift</option><option value="kitchen" ${p.role === 'kitchen' ? 'selected' : ''}>Kitchen: kitchen orders board only</option><option value="manager" ${p.role === 'manager' ? 'selected' : ''}>Manager: everything incl. reports, menu, refunds</option></select></label>`,
       `${p.id ? '<button class="btn danger" data-a="es-delete">Delete</button>' : ''}<span class="grow"></span><button class="btn primary" data-a="es-save">Save</button>`);
   }
 
@@ -1234,10 +1258,16 @@
       else if (v === '⌫') UI.pin = UI.pin.slice(0, -1);
       else if (UI.pin.length < 4) UI.pin += v;
       if (UI.pin.length === 4) {
-        const asMgr = UI.loginRole === 'manager';
-        const who = D.staff.find((p) => p.pin === UI.pin && (p.role === 'manager') === asMgr);
+        const role = UI.loginRole || 'cashier';
+        const asMgr = role === 'manager';
+        const who = D.staff.find((p) => p.pin === UI.pin && (p.role || 'cashier') === role);
         UI.pin = '';
-        if (who) { UI.user = who; UI.screen = asMgr || openShift() ? 'register' : 'shift'; UI.cartOpen = false; }
+        if (who) {
+          UI.user = who; UI.cartOpen = false;
+          UI.screen = role === 'kitchen' ? 'kitchen' : asMgr || openShift() ? 'register' : 'shift';
+          unlockSound();
+          if (role === 'kitchen') keepAwake();
+        }
         else { render(); const d = $('#dots'); d.classList.add('shake'); return; }
       }
       render();
@@ -1471,6 +1501,14 @@
     },
     'k-line'(v, el) { const k = D.kitchen.find((x) => x.id === v); if (k) { const l = k.lines[+el.dataset.i]; l.done = !l.done; persist(); UI._keepScroll = true; render(); } },
     'k-done'(v) { const k = D.kitchen.find((x) => x.id === v); if (k) { k.status = 'done'; k.doneAt = Date.now(); persist(); UI._keepScroll = true; render(); } },
+    'k-step'(v, el) {
+      const k = D.kitchen.find((x) => x.id === v); if (!k) return;
+      const st = el.dataset.s, now = Date.now();
+      if (st === 'waiting') { k.acceptedAt = now; k.acceptedBy = UI.user.name; }
+      if (st === 'preparing') { if (!k.acceptedAt) k.acceptedAt = now; k.prepAt = now; }
+      if (st === 'ready') { k.readyAt = now; }
+      k.status = st; persist(); UI._keepScroll = true; render();
+    },
     'k-recall'(v) { const k = D.kitchen.find((x) => x.id === v); if (k) { k.status = 'new'; persist(); render(); } },
     'open-shift'() {
       const raw = $('#start-cash').value.trim();
@@ -1795,6 +1833,40 @@
   });
   window.addEventListener('online', render);
   window.addEventListener('offline', render);
+  // Ringing: the kitchen rings while a NEW order is waiting to be accepted; the cashier chimes when an order turns Ready.
+  let audioCtx = null;
+  function unlockSound() { try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (e) { /* no sound */ } }
+  function beep(freqs, len) {
+    if (!audioCtx) return;
+    try {
+      freqs.forEach((f, i) => {
+        const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+        o.type = 'square'; o.frequency.value = f; o.connect(g); g.connect(audioCtx.destination);
+        const t0 = audioCtx.currentTime + i * len;
+        g.gain.setValueAtTime(0.25, t0); g.gain.exponentialRampToValueAtTime(0.001, t0 + len * 0.95);
+        o.start(t0); o.stop(t0 + len);
+      });
+    } catch (e) { /* ignore */ }
+  }
+  let wakeLock = null;
+  async function keepAwake() { try { if (navigator.wakeLock && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch (e) { /* not supported */ } }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && isKitchen()) keepAwake(); });
+  let readySeen = null;
+  setInterval(() => {
+    if (!UI.user) return;
+    const ringing = (isKitchen() || (isMgr() && UI.screen === 'kitchen')) && D.kitchen.some((k) => (k.status || 'new') === 'new');
+    if (ringing) { beep([880, 1175, 880, 1175], 0.18); if (navigator.vibrate) navigator.vibrate([300, 150, 300]); }
+    const ready = D.kitchen.filter((k) => k.status === 'ready').map((k) => k.id);
+    if (readySeen && !isKitchen() && ready.some((id) => !readySeen.includes(id))) { beep([660, 990], 0.25); toast('An order is ready to serve.'); if (UI.screen === 'tickets' && !UI.modal) { UI._keepScroll = true; render(); } }
+    readySeen = ready;
+  }, 2500);
+  // Another tab/window on this device changed the data (e.g. kitchen and cashier side by side): reload it.
+  window.addEventListener('storage', (e) => {
+    if (e.key !== Store.KEY) return;
+    const fresh = Store.load(); Object.keys(D).forEach((k) => delete D[k]); Object.assign(D, fresh);
+    if (UI.user && !UI.modal && ['kitchen', 'tickets'].includes(UI.screen)) { UI._keepScroll = true; render(); }
+  });
+
   // Tick the waiting timers on the Orders page every second (no full redraw).
   setInterval(() => {
     document.querySelectorAll('.timer[data-since]').forEach((el) => {
