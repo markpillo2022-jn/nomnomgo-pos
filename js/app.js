@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 19';
+  const APP_VERSION = '1 Dec 2026 · 20';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -76,6 +76,13 @@
   // Every order gets a card, except a Quick order (e.g. a walk-in buying a drink): no card, no waiting.
   const isQuick = (t) => /quick/i.test((t && t.type) || t || '');
   const needsCard = (t) => !isQuick(t);
+  // Quick orders have their own daily count: Quick order 001, 002, ...
+  function quickNo(o) {
+    const day = dayKey(o.createdAt || Date.now());
+    const list = D.orders.filter((x) => isQuick(x) && x.status !== 'void' && dayKey(x.createdAt) === day).sort((a, b) => a.createdAt - b.createdAt);
+    const i = list.findIndex((x) => x.id === o.id);
+    return String((i < 0 ? list.length : i) + 1).padStart(3, '0');
+  }
 
   function nextOrderNo() {
     const t = dayKey();
@@ -379,7 +386,7 @@
       const unpaid = o.status === 'open';
       return `<button class="card-tile quick-tile ${unpaid ? 'pending unpaid' : 'done quick'}" ${unpaid ? `data-a="open-order" data-v="${o.id}"` : ''}>
         <div class="lbl">Quick order</div>
-        <div class="t">${orderNo(o)}</div>
+        <div class="t">${quickNo(o)}</div>
         <div class="s">${unpaid ? 'Not paid' : 'Completed ✓'}</div>
         <div class="times">${o.paidAt ? `Paid ${fmtTime(o.paidAt)}` : `Ordered ${fmtTime(o.createdAt)}`}</div>
         ${mgr ? `<div class="m">${money(totalsOf(o).total)}</div>` : ''}
@@ -471,7 +478,7 @@
       <hr>
       <div class="c big">${esc(s.receiptTitle || 'ORDER SLIP')}</div>
       <div class="r"><span>Order ${orderNo(o)}</span><span>${esc(o.type)}</span></div>
-      ${o.table ? `<div class="c big">CARD NO. ${esc(cardTag(o.table, o))}</div>` : ''}
+      ${o.table ? `<div class="c big">CARD NO. ${esc(cardTag(o.table, o))}</div>` : isQuick(o) ? `<div class="c big">QUICK ORDER ${quickNo(o)}</div>` : ''}
       <div class="r"><span>${fmtDateTime(o.paidAt || o.createdAt)}</span><span>${esc(o.paidBy || o.staffName || '')}</span></div>
       ${o.customer ? `<div>Customer: ${esc(o.customer)}</div>` : ''}
       <hr>
@@ -511,6 +518,7 @@
     d.hr().bold(true).line(s.receiptTitle || 'ORDER SLIP').bold(false);
     if (opts.reprint) d.line('*** REPRINT ***');
     if (o.table) d.size(2, 2).bold(true).line('CARD ' + cardTag(o.table, o)).size(1, 1).bold(false);
+    else if (isQuick(o)) d.size(2, 2).bold(true).line('QUICK ' + quickNo(o)).size(1, 1).bold(false);
     d.align('left').lr('Order ' + orderNo(o), o.type).lr(fmtDateTime(o.paidAt || o.createdAt), o.paidBy || o.staffName || '');
     if (o.customer) d.line('Customer: ' + o.customer);
     d.hr();
@@ -543,7 +551,7 @@
 
   function kitchenDoc(k) {
     const d = new Printer.Doc(Printer.colsFor(settings().paperWidth));
-    d.align('center').bold(true).line('KITCHEN').size(2, 2).line(k.table ? 'CARD ' + cardTag(k.table, D.orders.find((x) => x.id === k.orderId)) : 'ORDER ' + orderNo(k)).size(1, 1);
+    d.align('center').bold(true).line('KITCHEN').size(2, 2).line(k.table ? 'CARD ' + cardTag(k.table, D.orders.find((x) => x.id === k.orderId)) : isQuick(k) ? 'QUICK ' + quickNo(D.orders.find((x) => x.id === k.orderId) || k) : 'ORDER ' + orderNo(k)).size(1, 1);
     d.line(`${orderNo(k)} - ${k.type}`).bold(false).line(fmtDateTime(k.createdAt));
     if (k.customer) d.line(k.customer);
     d.align('left').hr();
@@ -1056,7 +1064,7 @@
     if (!isMgr() && !UI.override) {
       return modalShell('Payment successful ✓', `<div class="paid-ok">
           <div class="tick">✓</div>
-          <div class="big-label">${o.table ? `Card ${esc(cardTag(o.table, o))}` : `Order ${orderNo(o)}`}</div>
+          <div class="big-label">${o.table ? `Card ${esc(cardTag(o.table, o))}` : isQuick(o) ? `Quick order ${quickNo(o)}` : `Order ${orderNo(o)}`}</div>
           <div class="muted">${esc(o.type)} · paid by ${esc((o.payments || []).map((p) => p.method).join(' + '))}</div>
           ${change ? `<div class="change">Give change: <strong>${money(change)}</strong></div>` : ''}
         </div>`,
