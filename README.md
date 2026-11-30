@@ -10,7 +10,7 @@ A point-of-sale app for NomNomGo (Korean fried chicken restaurant, Philippines),
 - **Payments**: Cash (quick-tender buttons and change), GCash, Maya, Card, Other (editable list). Upload your GCash/Maya QR picture to show it at checkout. Split bills across methods.
 - **Senior Citizen / PWD discount**: 20% off with VAT exemption on the qualifying diners' share of the bill; ID no. printed on the slip.
 - **Receipts**: 80 mm printable order slip with 12% VAT (rate and labels editable) and optional service charge. BIR requires an accredited POS for official receipts/invoices. Receipt history by day, reprint, refunds (manager).
-- **Shifts**: starting cash, pay in / pay out, expected vs counted cash at close.
+- **Shifts**: petty cash, pay in / pay out, expected vs counted cash at close.
 - **Reports** (manager): net sales, receipts, average ticket, discounts, refunds, GST, service; by payment type, dining option, category, employee, item and hour. CSV export.
 - **Items** (manager): edit items, prices, sizes, categories, modifier groups; mark sold out. **Import from Loyverse** items CSV.
 - **Staff**: 4-digit PIN login. Cashier vs Manager roles.

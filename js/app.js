@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 12';
+  const APP_VERSION = '1 Dec 2026 · 13';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -531,8 +531,8 @@
     const past = D.shifts.filter((s) => s.closedAt).slice(-10).reverse();
     if (!sh) {
       return `<div class="page"><h2>Shift</h2>
-        <div class="card" style="max-width:420px"><p>No shift is open. Count the cash in the drawer and open a shift to start the day.</p>
-        <label class="f">Starting cash in drawer<input id="start-cash" type="number" inputmode="decimal" step="0.01" min="0" placeholder="e.g. 2000"></label>
+        <div class="card" style="max-width:420px"><p>No shift is open. Count the petty cash in the drawer and open a shift to start the day.</p>
+        <label class="f">Petty cash in drawer (change fund)<input id="start-cash" type="number" inputmode="decimal" step="0.01" min="0" placeholder="e.g. 2000"></label>
         <button class="btn primary" data-a="open-shift">Open shift</button></div>
         ${isMgr() ? pastShifts(past) : ''}</div>`;
     }
@@ -541,15 +541,15 @@
     return `<div class="page"><h2>Shift opened ${fmtDateTime(sh.openedAt)} by ${esc(sh.openedBy)}</h2>
       ${mgr ? '' : '<p class="muted">Sales totals are shown when you close the shift.</p>'}
       ${!mgr ? '' : `<div class="grid-cards">
-        <div class="stat"><div class="k">Starting cash</div><div class="v">${money(sh.startCash)}</div><button class="btn small ghost" style="margin-top:6px" data-a="fix-start">Correct</button></div>
+        <div class="stat"><div class="k">Petty cash</div><div class="v">${money(sh.startCash)}</div><button class="btn small ghost" style="margin-top:6px" data-a="fix-start">Correct</button></div>
         <div class="stat"><div class="k">Expected cash in drawer</div><div class="v">${money(shiftCash(sh))}</div></div>
         <div class="stat"><div class="k">Sales this shift</div><div class="v">${money(Calc.fromCents(ss.total))}</div></div>
         ${Object.entries(ss.by).map(([m, c]) => `<div class="stat"><div class="k">${esc(m)}</div><div class="v">${money(Calc.fromCents(c))}</div></div>`).join('')}
-      </div><p class="muted" style="font-size:13px">These totals update by themselves: expected cash = starting cash + cash sales + pay ins − pay outs − cash refunds.</p>`}
+      </div><p class="muted" style="font-size:13px">These totals update by themselves: expected cash = petty cash + cash sales + pay ins − pay outs − cash refunds.</p>`}
       <div class="two" style="margin-top:12px">
         <div class="card"><h3 style="margin-top:0">Cash in / out</h3>
           <label class="f">Amount<input id="move-amt" type="number" inputmode="decimal" step="0.01"></label>
-          <label class="f">Reason<input id="move-note" placeholder="e.g. bought ice, float top-up"></label>
+          <label class="f">Reason<input id="move-note" placeholder="e.g. bought ice, petty cash top-up"></label>
           <div class="row"><button class="btn" data-a="cash-move" data-v="in">Pay in</button><button class="btn" data-a="cash-move" data-v="out">Pay out</button></div>
           ${sh.moves.length ? `<table style="margin-top:10px">${sh.moves.map((m) => `<tr><td>${fmtTime(m.at)}</td><td>${m.type === 'in' ? 'In' : 'Out'}</td><td>${esc(m.note)}</td><td class="num">${money(m.amount)}</td></tr>`).join('')}</table>` : ''}
         </div>
@@ -814,7 +814,7 @@
     const root = $('#modal-root');
     const m = UI.modal;
     if (!m) { root.innerHTML = ''; return; }
-    const views = { item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal, fixStart: (m) => modalShell('Correct starting cash', `<label class="f">Cash that was in the drawer when the shift opened<input id="fix-start-amt" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(m.amount)}"></label><p class="muted" style="font-size:13px">The change is recorded in the activity log.</p>`, '<button class="btn" data-a="close-modal">Cancel</button><button class="btn primary" data-a="fix-start-save">Save</button>'), shiftClosed: shiftClosedModal, mgrPin: mgrPinModal, refund: refundModal };
+    const views = { item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal, fixStart: (m) => modalShell('Correct petty cash', `<label class="f">Petty cash that was in the drawer when the shift opened<input id="fix-start-amt" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(m.amount)}"></label><p class="muted" style="font-size:13px">The change is recorded in the activity log.</p>`, '<button class="btn" data-a="close-modal">Cancel</button><button class="btn primary" data-a="fix-start-save">Save</button>'), shiftClosed: shiftClosedModal, mgrPin: mgrPinModal, refund: refundModal };
     const body = views[m.type] ? views[m.type](m) : '';
     root.innerHTML = `<div class="backdrop" data-a="backdrop">${body}</div>`;
   }
@@ -1283,7 +1283,7 @@
     'open-shift'() {
       const raw = $('#start-cash').value.trim();
       const v = parseFloat(raw);
-      if (raw === '' || isNaN(v) || v < 0) return toast('Enter the starting cash in the drawer (type 0 if empty).');
+      if (raw === '' || isNaN(v) || v < 0) return toast('Enter the petty cash in the drawer (type 0 if empty).');
       D.shifts.push({ id: uid('sh_'), openedAt: Date.now(), openedBy: UI.user.name, startCash: v, moves: [] });
       persist(); render(); toast('Shift opened.');
     },
@@ -1293,9 +1293,9 @@
     },
     'fix-start-save'() {
       const sh = openShift(); const v = parseFloat($('#fix-start-amt').value);
-      if (!sh || isNaN(v) || v < 0) return toast('Enter the starting cash.');
-      audit('Starting cash corrected', `${money(sh.startCash)} → ${money(v)}`, v - (sh.startCash || 0), UI.user.name);
-      sh.startCash = v; persist(); UI.modal = null; render(); toast('Starting cash updated.');
+      if (!sh || isNaN(v) || v < 0) return toast('Enter the petty cash.');
+      audit('Petty cash corrected', `${money(sh.startCash)} → ${money(v)}`, v - (sh.startCash || 0), UI.user.name);
+      sh.startCash = v; persist(); UI.modal = null; render(); toast('Petty cash updated.');
     },
     'cash-move'(v) {
       const amt = parseFloat($('#move-amt').value);
