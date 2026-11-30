@@ -130,6 +130,9 @@ const path = require('path');
   if (expected !== '₱401.14') throw new Error('expected cash ' + expected);
   await page.fill('#count-cash', '401.14');
   await click('[data-a=close-shift]');
+  await page.waitForSelector('.modal:has-text("Shift closed")');
+  if (!(await page.textContent('.modal')).includes('Cash matches')) throw new Error('manager should see cash matches');
+  await click('.modal [data-a=close-modal].btn.primary');
 
   // Refund a receipt through the in-app confirmation
   await click('[data-a=nav][data-v=receipts]');
@@ -168,6 +171,48 @@ const path = require('path');
   await pin('0000');
   await page.waitForSelector('.register');
   if (await page.$('[data-a=nav][data-v=reports]')) throw new Error('cashier sees reports');
+  if (await page.$('[data-a=nav][data-v=receipts]')) throw new Error('cashier sees receipts');
+
+  // Cashier cannot charge without a shift; opens one and sees no running totals (blind count)
+  await page.fill('#search', 'Cola');
+  await item('Cola');
+  await click('[data-a=type][data-v="Take out"]');
+  await click('[data-a=charge]');
+  await page.waitForSelector('#start-cash');
+  await page.fill('#start-cash', '100');
+  await click('[data-a=open-shift]');
+  if (await page.$('.stat')) throw new Error('cashier should not see shift totals');
+  await click('[data-a=nav][data-v=register]');
+  await click('[data-a=charge]');
+  await click('[data-a=pay-confirm]'); // exact cash 2.50
+  await page.waitForSelector('.receipt');
+  await click('.modal [data-a=close-modal].btn.primary');
+  // Ring up an item, then clear it without saving: goes to the manager's activity log
+  await item('Cola');
+  await click('[data-a=clear-ticket]');
+  await click('[data-a=confirm-yes]');
+  // Blind close: counted ₱100 short of expected ₱102.50, cashier only sees sales
+  await click('[data-a=nav][data-v=shift]');
+  await page.fill('#count-cash', '100');
+  await click('[data-a=close-shift]');
+  await page.waitForSelector('.modal:has-text("Shift closed")');
+  const cm = await page.textContent('.modal');
+  if (!cm.includes('₱2.50') || cm.includes('Short') || cm.includes('Expected')) throw new Error('cashier close view: ' + cm);
+  await shot('11-cashier-close');
+  await click('.modal [data-a=close-modal].btn.primary');
+
+  // Manager sees the shortage and the cleared order
+  await click('[data-a=logout]');
+  await pin('1234');
+  await page.waitForSelector('.register');
+  await click('[data-a=nav][data-v=reports]');
+  const rep = await page.textContent('.page');
+  if (!rep.includes('Short ₱2.50')) throw new Error('manager should see shortage');
+  if (!rep.includes('Cleared order without saving')) throw new Error('manager should see cleared order');
+  await shot('12-activity');
+  await click('[data-a=logout]');
+  await pin('0000');
+  await page.waitForSelector('.register');
 
   // Portrait tablet: no sideways scrolling
   await page.setViewportSize({ width: 820, height: 1180 });

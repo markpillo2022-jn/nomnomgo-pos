@@ -84,10 +84,18 @@
     try { renderNow(); } finally { rendering = false; }
   }
 
+  const MANAGER_SCREENS = ['receipts', 'reports', 'items', 'settings'];
+
+  // Audit trail the manager sees in Reports: anything that could hide or reduce a sale.
+  function audit(action, details, amount) {
+    D.audit.push({ at: Date.now(), by: UI.user ? UI.user.name : '', action, details: details || '', amount: amount || 0 });
+  }
+
   function renderNow() {
     const app = $('#app');
     if (!UI.user) { app.innerHTML = loginView(); renderModal(); return; }
     const screens = { register: registerView, tickets: ticketsView, kitchen: kitchenView, receipts: receiptsView, shift: shiftView, reports: reportsView, items: itemsView, settings: settingsView };
+    if (!isMgr() && MANAGER_SCREENS.includes(UI.screen)) UI.screen = 'register';
     const view = screens[UI.screen] || registerView;
     const scrollEl = $('.page, .items', app);
     const scroll = scrollEl ? scrollEl.scrollTop : 0;
@@ -105,10 +113,9 @@
       ['register', 'Sale'],
       ['tickets', 'Cards', open],
       ['kitchen', 'Kitchen', k],
-      ['receipts', 'Receipts'],
       ['shift', 'Shift'],
     ];
-    if (isMgr()) nav.push(['reports', 'Reports'], ['items', 'Items'], ['settings', 'Settings']);
+    if (isMgr()) nav.push(['receipts', 'Receipts'], ['reports', 'Reports'], ['items', 'Items'], ['settings', 'Settings']);
     return `<div class="topbar">
       <div class="logo">NomNom<span>Go</span></div>
       ${nav.map(([s, label, b]) => `<button class="nav-btn ${UI.screen === s ? 'active' : ''}" data-a="nav" data-v="${s}">${label}${b ? `<span class="badge">${b}</span>` : ''}</button>`).join('')}
@@ -190,6 +197,8 @@
     </div>`;
   }
 
+  const lineSummary = (lines) => lines.map((l) => `${l.qty}x ${l.name}`).join(', ');
+
   function discountLabel(o) {
     const d = o.discount || {};
     if (d.kind === 'sc') return `SC/PWD 20% (${d.count} of ${d.guests})`;
@@ -254,6 +263,7 @@
     const o = saveTicket();
     o.status = 'paid';
     o.paidAt = Date.now();
+    if (o.discount) audit(o.discount.kind === 'sc' ? 'Senior/PWD discount' : 'Discount', `${orderNo(o)}: ${discountLabel(o)}${o.discount.idNo ? ' · ID ' + o.discount.idNo : ''}`, totalsOf(o).discount + (totalsOf(o).vatExempt || 0));
     o.paidBy = UI.user.name;
     o.shiftId = openShift() ? openShift().id : null;
     o.totals = totalsOf(o);
@@ -397,16 +407,18 @@
         <div class="card" style="max-width:420px"><p>No shift is open. Count the cash in the drawer and open a shift to start the day.</p>
         <label class="f">Starting cash in drawer<input id="start-cash" type="number" inputmode="decimal" step="0.01" value="0"></label>
         <button class="btn primary" data-a="open-shift">Open shift</button></div>
-        ${pastShifts(past)}</div>`;
+        ${isMgr() ? pastShifts(past) : ''}</div>`;
     }
     const ss = shiftSales(sh);
+    const mgr = isMgr();
     return `<div class="page"><h2>Shift opened ${fmtDateTime(sh.openedAt)} by ${esc(sh.openedBy)}</h2>
-      <div class="grid-cards">
+      ${mgr ? '' : '<p class="muted">Sales totals are shown when you close the shift.</p>'}
+      ${!mgr ? '' : `<div class="grid-cards">
         <div class="stat"><div class="k">Starting cash</div><div class="v">${money(sh.startCash)}</div></div>
         <div class="stat"><div class="k">Expected cash in drawer</div><div class="v">${money(shiftCash(sh))}</div></div>
         <div class="stat"><div class="k">Sales this shift</div><div class="v">${money(Calc.fromCents(ss.total))}</div></div>
         ${Object.entries(ss.by).map(([m, c]) => `<div class="stat"><div class="k">${esc(m)}</div><div class="v">${money(Calc.fromCents(c))}</div></div>`).join('')}
-      </div>
+      </div>`}
       <div class="two" style="margin-top:12px">
         <div class="card"><h3 style="margin-top:0">Cash in / out</h3>
           <label class="f">Amount<input id="move-amt" type="number" inputmode="decimal" step="0.01"></label>
@@ -415,12 +427,12 @@
           ${sh.moves.length ? `<table style="margin-top:10px">${sh.moves.map((m) => `<tr><td>${fmtTime(m.at)}</td><td>${m.type === 'in' ? 'In' : 'Out'}</td><td>${esc(m.note)}</td><td class="num">${money(m.amount)}</td></tr>`).join('')}</table>` : ''}
         </div>
         <div class="card"><h3 style="margin-top:0">Close shift</h3>
-          <label class="f">Actual cash counted<input id="count-cash" type="number" inputmode="decimal" step="0.01"></label>
+          <label class="f">Count all the cash in the drawer and enter the total<input id="count-cash" type="number" inputmode="decimal" step="0.01"></label>
           <button class="btn primary" data-a="close-shift">Close shift</button>
-          ${openOrders().length ? `<p class="muted">${openOrders().length} ticket(s) still open. They stay open across shifts.</p>` : ''}
+          ${openOrders().length ? `<p class="muted">${openOrders().length} unpaid order(s) still open. They stay open across shifts.</p>` : ''}
         </div>
       </div>
-      ${pastShifts(past)}</div>`;
+      ${mgr ? pastShifts(past) : ''}</div>`;
   }
 
   function pastShifts(list) {
@@ -512,7 +524,28 @@
       </div>
       ${barTable('Top items', d.byItem, { qty: true, limit: 30 })}
       ${barTable('Sales by hour', hourObj)}
+      ${shiftCountsCard()}
+      ${activityCard()}
     </div>`;
+  }
+
+  function shiftCountsCard() {
+    const [a, b] = rangeBounds();
+    const list = D.shifts.filter((x) => x.closedAt && x.closedAt >= a && x.closedAt < b).reverse();
+    return `<div class="card"><h3 style="margin-top:0">Cash counts at shift close</h3>${list.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Closed</th><th>By</th><th class="num">Sales</th><th class="num">Expected cash</th><th class="num">Counted</th><th class="num">Over / short</th></tr></thead><tbody>
+      ${list.map((x) => { const diff = x.countedCash - x.expectedCash; return `<tr><td>${fmtDateTime(x.closedAt)}</td><td>${esc(x.closedBy || x.openedBy)}</td><td class="num">${money(x.sales || 0)}</td><td class="num">${money(x.expectedCash)}</td><td class="num">${money(x.countedCash)}</td>
+        <td class="num" style="color:${Math.abs(diff) < 0.005 ? 'var(--ok)' : 'var(--bad)'};font-weight:700">${Math.abs(diff) < 0.005 ? 'OK' : (diff > 0 ? 'Over ' : 'Short ') + money(Math.abs(diff))}</td></tr>`; }).join('')}
+    </tbody></table></div>` : '<div class="muted">No shifts closed in this period.</div>'}</div>`;
+  }
+
+  function activityCard() {
+    const [a, b] = rangeBounds();
+    const list = D.audit.filter((x) => x.at >= a && x.at < b).reverse();
+    return `<div class="card"><h3 style="margin-top:0">Activity to check</h3>
+      <p class="muted" style="margin-top:-6px">Cleared orders, voids, removed items, refunds and discounts. Many cleared orders from one person is a warning sign.</p>
+      ${list.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Time</th><th>Staff</th><th>What</th><th>Details</th><th class="num">Amount</th></tr></thead><tbody>
+      ${list.map((x) => `<tr><td>${fmtDateTime(x.at)}</td><td>${esc(x.by)}</td><td><strong>${esc(x.action)}</strong></td><td>${esc(x.details)}</td><td class="num">${money(x.amount)}</td></tr>`).join('')}
+    </tbody></table></div>` : '<div class="muted">Nothing in this period.</div>'}</div>`;
   }
 
   function exportCSV() {
@@ -638,7 +671,7 @@
     const root = $('#modal-root');
     const m = UI.modal;
     if (!m) { root.innerHTML = ''; return; }
-    const views = { item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal };
+    const views = { item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal, shiftClosed: shiftClosedModal };
     const body = views[m.type] ? views[m.type](m) : '';
     root.innerHTML = `<div class="backdrop" data-a="backdrop">${body}</div>`;
   }
@@ -817,6 +850,18 @@
       `${p.id ? '<button class="btn danger" data-a="es-delete">Delete</button>' : ''}<span class="grow"></span><button class="btn primary" data-a="es-save">Save</button>`);
   }
 
+  function shiftClosedModal(m) {
+    const sh = D.shifts.find((x) => x.id === m.shiftId);
+    if (!sh) return '';
+    const diff = sh.countedCash - sh.expectedCash;
+    return modalShell('Shift closed', `<div class="grid-cards">
+        <div class="stat"><div class="k">Total sales this shift</div><div class="v">${money(sh.sales)}</div></div>
+        <div class="stat"><div class="k">Cash you counted</div><div class="v">${money(sh.countedCash)}</div></div>
+        ${isMgr() ? `<div class="stat"><div class="k">Expected cash</div><div class="v">${money(sh.expectedCash)}</div></div>
+        <div class="stat"><div class="k">${Math.abs(diff) < 0.005 ? 'Cash matches' : diff > 0 ? 'Over' : 'Short'}</div><div class="v">${money(Math.abs(diff))}</div></div>` : ''}
+      </div>${isMgr() ? '' : '<p class="muted">The manager will check the count against the sales.</p>'}`, '<button class="btn primary" data-a="close-modal">OK</button>');
+  }
+
   function confirmModal(m) {
     return `<div class="modal" style="width:min(460px,100%)"><div class="body" style="padding:24px 20px;font-size:18px">${esc(m.text)}</div>
       <footer><button class="btn" data-a="confirm-no">Cancel</button><button class="btn primary" data-a="confirm-yes">Yes</button></footer></div>`;
@@ -904,7 +949,7 @@
     'void-ticket'() {
       if (!confirmed('void', 'Void this ticket? It will be removed from open tickets.', () => A['void-ticket']())) return;
       const o = D.orders.find((x) => x.id === UI.ticket.id);
-      if (o) { o.status = 'void'; o.voidedBy = UI.user.name; o.voidedAt = Date.now(); }
+      if (o) { o.status = 'void'; o.voidedBy = UI.user.name; o.voidedAt = Date.now(); audit('Voided order', `${orderNo(o)}: ${lineSummary(o.lines)}`, totalsOf(o).total); }
       D.kitchen.forEach((k) => { if (k.orderId === UI.ticket.id) k.status = 'done'; });
       persist(); UI.ticket = newTicket(); UI.modal = null; render(); toast('Ticket voided.');
     },
@@ -912,6 +957,7 @@
       UI.afterCard = null;
       const t = UI.ticket;
       if (!t.id && t.lines.length && !confirmed('clear', 'Clear this ticket? Items not saved will be lost.', () => A['clear-ticket']())) return;
+      if (!t.id && t.lines.length) { audit('Cleared order without saving', lineSummary(t.lines), totalsOf(t).total); persist(); }
       if (t.id && t.lines.some((l) => !l.sent)) { saveTicket(); toast(`Saved ${orderNo(t)} and sent new items to the kitchen.`); }
       UI.ticket = newTicket(); render();
     },
@@ -924,6 +970,7 @@
     },
     charge() {
       if (!UI.ticket.lines.length) return;
+      if (!openShift()) { UI.screen = 'shift'; render(); return toast('Open a shift first, then charge.'); }
       if (needsCard(UI.ticket) && !UI.ticket.table) { UI.afterCard = 'charge'; UI.modal = { type: 'table' }; render(); return toast('Choose the card number first.'); }
       if (!UI.ticket.id) saveTicket(); // gives it a number and sends to kitchen
       UI.modal = { type: 'pay', method: 'Cash', amount: '' };
@@ -952,6 +999,7 @@
       const o = D.orders.find((x) => x.id === v);
       if (!o || !confirmed('refund', `Refund ${orderNo(o)} for ${money(o.totals.total)}? Give the money back the same way it was paid.`, () => A.refund(v))) return;
       o.status = 'refunded'; o.refundedAt = Date.now(); o.refundedBy = UI.user.name; o.refundShiftId = openShift() ? openShift().id : null;
+      audit('Refund', `${orderNo(o)}: ${lineSummary(o.lines)}`, o.totals.total);
       persist(); render(); toast('Refunded.');
     },
     'view-receipt'(v) { UI.modal = { type: 'receipt', orderId: v }; render(); },
@@ -979,6 +1027,7 @@
       const amt = parseFloat($('#move-amt').value);
       if (!(amt > 0)) return toast('Enter an amount.');
       openShift().moves.push({ type: v, amount: amt, note: $('#move-note').value.trim(), at: Date.now(), by: UI.user.name });
+      audit(v === 'in' ? 'Cash paid in' : 'Cash paid out', $('#move-note').value.trim() || '(no reason given)', amt);
       persist(); render();
     },
     'close-shift'() {
@@ -986,9 +1035,10 @@
       if (inp === '') return toast('Count the cash in the drawer first.');
       const sh = openShift();
       sh.expectedCash = shiftCash(sh); sh.countedCash = parseFloat(inp) || 0; sh.closedAt = Date.now(); sh.closedBy = UI.user.name;
-      persist(); render();
-      const diff = sh.countedCash - sh.expectedCash;
-      toast(Math.abs(diff) < 0.005 ? 'Shift closed. Cash matches.' : `Shift closed. Cash is ${diff > 0 ? 'over' : 'short'} by ${money(Math.abs(diff))}.`);
+      sh.sales = Calc.fromCents(shiftSales(sh).total);
+      persist();
+      UI.modal = { type: 'shiftClosed', shiftId: sh.id };
+      render();
     },
     range(v) { UI.report.range = v; render(); },
     'export-csv'() { exportCSV(); },
@@ -1108,12 +1158,15 @@
     'l-qty'(v) {
       const l = UI.ticket.lines[UI.modal.idx];
       if (!l.sent) l.note = $('#l-note').value.trim();
-      l.qty = Math.max(1, l.qty + +v); render();
+      const before = l.qty;
+      l.qty = Math.max(1, l.qty + +v);
+      if (l.sent && l.qty < before) audit('Reduced qty of item already sent to kitchen', `${orderNo(UI.ticket)}: ${l.name} ${before} → ${l.qty}`, Calc.fromCents(Calc.lineUnitCents(l)));
+      render();
     },
     'l-remove'() {
       const l = UI.ticket.lines[UI.modal.idx];
       UI.ticket.lines.splice(UI.modal.idx, 1); UI.modal = null;
-      if (l.sent && UI.ticket.id) { saveTicket({ noKitchen: true }); toast('Removed. Tell the kitchen if they already started it.'); }
+      if (l.sent && UI.ticket.id) { audit('Removed item already sent to kitchen', `${orderNo(UI.ticket)}: ${lineSummary([l])}`, Calc.fromCents(Calc.lineTotalCents(l))); saveTicket({ noKitchen: true }); toast('Removed. Tell the kitchen if they already started it.'); }
       render();
     },
     'l-done'() {
