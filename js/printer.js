@@ -114,12 +114,14 @@
 
   async function sendBluetooth(bytes) {
     await connect(false);
-    const size = 180;
+    // Small pieces, each confirmed by the printer when it can, so cheap printers' memory never overflows mid-receipt.
+    const size = 100;
     for (let i = 0; i < bytes.length; i += size) {
       const part = bytes.slice(i, i + size);
-      if (chr.properties.writeWithoutResponse && chr.writeValueWithoutResponse) await chr.writeValueWithoutResponse(part);
+      if (chr.properties.write && chr.writeValueWithResponse) await chr.writeValueWithResponse(part);
+      else if (chr.writeValueWithoutResponse) await chr.writeValueWithoutResponse(part);
       else await chr.writeValue(part);
-      await new Promise((r) => setTimeout(r, 25));
+      await new Promise((r) => setTimeout(r, 60));
     }
   }
 
