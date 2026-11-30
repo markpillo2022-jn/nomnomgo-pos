@@ -1,14 +1,15 @@
 # NomNomGo POS
 
-A point-of-sale app for NomNomGo (Korean fried chicken restaurant, Singapore), built to run on a tablet in the browser and keep working without internet.
+A point-of-sale app for NomNomGo (Korean fried chicken restaurant, Philippines), built to run on a tablet in the browser and keep working without internet.
 
 ## What it does
 
 - **Sale screen**: menu by category, sizes (e.g. wings 6/12/18 pcs), required flavour choice, half-and-half, spice level, dips and add-ons, kitchen notes. Dine in / Takeaway / Delivery.
 - **Open tickets**: table map; save a ticket to a table, add more items later, settle at the end. Takeaway tickets listed separately.
 - **Kitchen screen**: new items are sent as tickets; tap a line to strike it, "Done" to bump, recall the last bumped ticket. Tickets turn orange at 8 min and red at 15 min.
-- **Payments**: Cash (quick-tender buttons and change), Card, PayNow (QR with the exact amount from your UEN or mobile), GrabPay, Other. Split bills across methods.
-- **Receipts**: 80 mm printable receipt / tax invoice with GST (inclusive or exclusive) and optional service charge. Receipt history by day, reprint, refunds (manager).
+- **Payments**: Cash (quick-tender buttons and change), GCash, Maya, Card, Other (editable list). Upload your GCash/Maya QR picture to show it at checkout. Split bills across methods.
+- **Senior Citizen / PWD discount**: 20% off with VAT exemption on the qualifying diners' share of the bill; ID no. printed on the slip.
+- **Receipts**: 80 mm printable order slip with 12% VAT (rate and labels editable) and optional service charge. BIR requires an accredited POS for official receipts/invoices. Receipt history by day, reprint, refunds (manager).
 - **Shifts**: starting cash, pay in / pay out, expected vs counted cash at close.
 - **Reports** (manager): net sales, receipts, average ticket, discounts, refunds, GST, service; by payment type, dining option, category, employee, item and hour. CSV export.
 - **Items** (manager): edit items, prices, sizes, categories, modifier groups; mark sold out. **Import from Loyverse** items CSV.
@@ -16,7 +17,7 @@ A point-of-sale app for NomNomGo (Korean fried chicken restaurant, Singapore), b
 - **Settings**: business details, GST reg no., GST rate/inclusive, service charge, tables, dining options, PayNow, backup/restore.
 
 Starting PINs: **1234** (Owner, manager) and **0000** (Cashier). Change them in Settings > Staff.
-The starting menu and prices are samples; replace them in Items or import from Loyverse.
+The starting menu is the shop's Loyverse item list (147 items, prices unchanged), sorted into tabs. To rebuild it from a new export: `python3 tools/build_menu.py path/to/export_items.csv`.
 
 ## Run it
 
@@ -31,7 +32,7 @@ All data is stored in the tablet's browser storage (localStorage). Each tablet h
 ## Tests
 
 ```
-node test/run.js      # pricing, GST, PayNow QR payload, Loyverse import
+node test/run.js      # pricing, VAT, SC/PWD discount, QR payload, Loyverse import
 node test/e2e.js      # full day in a tablet-sized browser (needs Playwright)
 ```
 
