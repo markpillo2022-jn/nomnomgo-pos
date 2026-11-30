@@ -1,0 +1,77 @@
+const assert = require('assert');
+const Calc = require('../js/calc.js');
+const PayNow = require('../js/paynow.js');
+let n = 0;
+const t = (name, fn) => { fn(); n++; console.log('ok -', name); };
+
+const line = (price, qty, mods = []) => ({ unitPrice: price, qty, mods });
+
+t('subtotal with modifiers', () => {
+  const r = Calc.totals({ lines: [line(12.9, 2, [{ price: 1 }]), line(3, 1)] }, { gstRate: 9, gstInclusive: true });
+  assert.strictEqual(r.subtotal, 30.8);
+  assert.strictEqual(r.total, 30.8);
+});
+t('GST inclusive extracts 9/109', () => {
+  const r = Calc.totals({ lines: [line(109, 1)] }, { gstRate: 9, gstInclusive: true });
+  assert.strictEqual(r.gst, 9);
+  assert.strictEqual(r.total, 109);
+});
+t('GST exclusive with 10% service on dine-in (++ pricing)', () => {
+  const r = Calc.totals({ type: 'dine-in', lines: [line(100, 1)] }, { gstRate: 9, gstInclusive: false, serviceRate: 10 });
+  assert.strictEqual(r.service, 10);
+  assert.strictEqual(r.gst, 9.9);
+  assert.strictEqual(r.total, 119.9);
+});
+t('no service charge on takeaway by default', () => {
+  const r = Calc.totals({ type: 'takeaway', lines: [line(100, 1)] }, { gstRate: 9, gstInclusive: false, serviceRate: 10 });
+  assert.strictEqual(r.service, 0);
+  assert.strictEqual(r.total, 109);
+});
+t('percent and amount discounts', () => {
+  assert.strictEqual(Calc.totals({ lines: [line(50, 1)], discount: { kind: 'percent', value: 10 } }, {}).total, 45);
+  assert.strictEqual(Calc.totals({ lines: [line(50, 1)], discount: { kind: 'amount', value: 80 } }, {}).total, 0);
+});
+t('balance after split payments', () => {
+  const o = { lines: [line(0.1, 3)], payments: [{ amount: 0.1 }, { amount: 0.1 }] };
+  assert.strictEqual(Calc.balance(o, {}), 0.1);
+});
+t('cash suggestions', () => {
+  assert.deepStrictEqual(Calc.cashSuggestions(23.9), [23.9, 24, 25, 30, 50, 100]);
+});
+t('CRC16 CCITT-FALSE known vector', () => {
+  assert.strictEqual(PayNow.crc16('123456789'), '29B1');
+});
+t('PayNow payload structure', () => {
+  const p = PayNow.payload({ proxyType: 'UEN', proxyValue: '201234567A', merchantName: 'NomNomGo', amount: 23.9, reference: 'A0012' });
+  assert.ok(p.startsWith('000201010212'));
+  assert.ok(p.includes('0009SG.PAYNOW'));
+  assert.ok(p.includes('0210201234567A'));
+  assert.ok(p.includes('540523.90'));
+  assert.ok(p.includes('5303702'));
+  assert.strictEqual(p.slice(-4), PayNow.crc16(p.slice(0, -4)));
+});
+t('PayNow mobile proxy gets +65', () => {
+  const p = PayNow.payload({ proxyType: 'MOBILE', proxyValue: '91234567', amount: 1 });
+  assert.ok(p.includes('0211+6591234567'));
+});
+
+const Loyverse = require('../js/loyverse.js');
+t('Loyverse CSV import groups variants and modifiers', () => {
+  const csv = [
+    'Handle,SKU,Name,Category,Description,Sold by weight,Option 1 name,Option 1 value,Option 2 name,Option 2 value,Option 3 name,Option 3 value,Cost,Barcode,Available for sale [NomNomGo],Price [NomNomGo],"Modifier - ""Flavour""",Tax - "GST"',
+    'chicken-wings,10001,Chicken Wings,Fried Chicken,,N,Size,6 pcs,,,,,4.00,,Y,12.90,Y,Y',
+    'chicken-wings,10002,,,,N,Size,12 pcs,,,,,8.00,,Y,23.90,,Y',
+    'coke,10003,"Coke, Can",Drinks,,N,,,,,,,0.80,,N,2.50,N,Y',
+  ].join('\r\n');
+  const r = Loyverse.importItems(csv);
+  assert.strictEqual(r.categories.length, 2);
+  assert.strictEqual(r.items.length, 2);
+  const wings = r.items[0];
+  assert.deepStrictEqual(wings.variants, [{ name: '6 pcs', price: 12.9 }, { name: '12 pcs', price: 23.9 }]);
+  assert.strictEqual(wings.groups.length, 1);
+  assert.strictEqual(r.groups[0].name, 'Flavour');
+  assert.strictEqual(r.items[1].name, 'Coke, Can');
+  assert.strictEqual(r.items[1].active, false);
+  assert.deepStrictEqual(r.items[1].variants, [{ name: 'Regular', price: 2.5 }]);
+});
+console.log(`\n${n} tests passed`);

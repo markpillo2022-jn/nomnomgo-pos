@@ -1,0 +1,10 @@
+{
+  "name": "NomNomGo POS",
+  "short_name": "NomNomGo",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#1f1a17",
+  "theme_color": "#d9480f",
+  "icons": [{ "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

@@ -1,0 +1,1159 @@
+/* NomNomGo POS — main app. Plain JavaScript, no build step. */
+(function () {
+  'use strict';
+
+  const D = Store.load();
+  const uid = Store.uid;
+  const money = Calc.money;
+  const $ = (s, r = document) => r.querySelector(s);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const persist = () => { if (!Store.save(D)) toast('Could not save. Storage may be full: export a backup in Settings.'); };
+
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const dayKey = (d = new Date()) => { d = new Date(d); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+  const fmtTime = (t) => { const d = new Date(t); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+  const fmtDateTime = (t) => { const d = new Date(t); return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()} ${fmtTime(t)}`; };
+  const orderNo = (o) => '#' + String(o.no).padStart(3, '0');
+
+  const UI = {
+    user: null,
+    screen: 'register',
+    cat: D.categories[0] && D.categories[0].id,
+    search: '',
+    ticket: null,
+    modal: null,
+    pin: '',
+    itemsTab: 'items',
+    report: { range: 'today', from: dayKey(), to: dayKey() },
+    receiptsDay: dayKey(),
+  };
+
+  function newTicket(extra) {
+    return Object.assign({ id: null, type: D.settings.diningOptions[0] || 'Dine in', table: null, customer: '', lines: [], discount: null, payments: [] }, extra || {});
+  }
+  UI.ticket = newTicket();
+
+  const isMgr = () => UI.user && UI.user.role === 'manager';
+  const settings = () => D.settings;
+  const calcSettings = () => ({ gstRate: +D.settings.gstRate || 0, gstInclusive: !!D.settings.gstInclusive, serviceRate: +D.settings.serviceRate || 0, serviceOnTakeaway: !!D.settings.serviceOnTakeaway });
+  const calcType = (o) => (/dine/i.test(o.type) ? 'dine-in' : 'takeaway');
+  const totalsOf = (o) => Calc.totals({ type: calcType(o), lines: o.lines, discount: o.discount }, calcSettings());
+  const balanceOf = (o) => Calc.fromCents(Calc.toCents(totalsOf(o).total) - Calc.toCents(Calc.paid(o)));
+  const openShift = () => D.shifts.find((s) => !s.closedAt);
+  const openOrders = () => D.orders.filter((o) => o.status === 'open');
+  const catById = (id) => D.categories.find((c) => c.id === id);
+  const groupById = (id) => D.groups.find((g) => g.id === id);
+  const itemById = (id) => D.items.find((i) => i.id === id);
+
+  function nextOrderNo() {
+    const t = dayKey();
+    if (D.seq.date !== t) D.seq = { date: t, n: 0 };
+    D.seq.n += 1;
+    return D.seq.n;
+  }
+
+  let toastTimer;
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+  }
+
+  /* ---------------- Rendering ---------------- */
+
+  // Replacing the DOM can blur a focused input, which fires 'change' and asks for another render.
+  // Defer nested renders instead of re-entering innerHTML.
+  let rendering = false;
+  function render() {
+    if (rendering) { setTimeout(render, 0); return; }
+    rendering = true;
+    try { renderNow(); } finally { rendering = false; }
+  }
+
+  function renderNow() {
+    const app = $('#app');
+    if (!UI.user) { app.innerHTML = loginView(); renderModal(); return; }
+    const screens = { register: registerView, tickets: ticketsView, kitchen: kitchenView, receipts: receiptsView, shift: shiftView, reports: reportsView, items: itemsView, settings: settingsView };
+    const view = screens[UI.screen] || registerView;
+    const scrollEl = $('.page, .items', app);
+    const scroll = scrollEl ? scrollEl.scrollTop : 0;
+    app.innerHTML = topbar() + view();
+    const again = $('.page, .items', app);
+    if (again && UI._keepScroll) again.scrollTop = scroll;
+    UI._keepScroll = false;
+    renderModal();
+  }
+
+  function topbar() {
+    const open = openOrders().length;
+    const k = D.kitchen.filter((t) => t.status !== 'done').length;
+    const nav = [
+      ['register', 'Sale'],
+      ['tickets', 'Open tickets', open],
+      ['kitchen', 'Kitchen', k],
+      ['receipts', 'Receipts'],
+      ['shift', 'Shift'],
+    ];
+    if (isMgr()) nav.push(['reports', 'Reports'], ['items', 'Items'], ['settings', 'Settings']);
+    return `<div class="topbar">
+      <div class="logo">NomNom<span>Go</span></div>
+      ${nav.map(([s, label, b]) => `<button class="nav-btn ${UI.screen === s ? 'active' : ''}" data-a="nav" data-v="${s}">${label}${b ? `<span class="badge">${b}</span>` : ''}</button>`).join('')}
+      <div class="spacer"></div>
+      <span class="who"><i class="offline-dot ${navigator.onLine ? '' : 'off'}" title="${navigator.onLine ? 'Online' : 'Offline: still working, data saved on this tablet'}"></i>${esc(UI.user.name)}</span>
+      <button class="nav-btn" data-a="logout">Lock</button>
+    </div>`;
+  }
+
+  function loginView() {
+    const dots = [0, 1, 2, 3].map((i) => `<i class="${i < UI.pin.length ? 'on' : ''}"></i>`).join('');
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
+    return `<div class="login"><div class="login-box">
+      <h1>NomNom<span>Go</span></h1>
+      <div class="muted">Enter your 4-digit PIN</div>
+      <div class="dots" id="dots">${dots}</div>
+      <div class="pad">${keys.map((k) => `<button data-a="pin" data-v="${k}">${k}</button>`).join('')}</div>
+    </div></div>`;
+  }
+
+  /* ----- Sale (register) ----- */
+
+  function registerView() {
+    const q = UI.search.trim().toLowerCase();
+    const items = D.items.filter((i) => i.active && (q ? i.name.toLowerCase().includes(q) : i.catId === UI.cat));
+    const t = UI.ticket;
+    const tot = totalsOf(t);
+    const s = settings();
+    const shiftWarn = !openShift() ? `<div class="muted" style="font-size:13px">No shift open. <button class="btn small ghost" data-a="nav" data-v="shift">Open shift</button></div>` : '';
+    return `<div class="register">
+      <div class="menu-pane">
+        <div class="row">
+          <div class="cats grow">${D.categories.map((c) => `<button class="cat ${!q && UI.cat === c.id ? 'active' : ''}" style="--c:${esc(c.color)}" data-a="cat" data-v="${c.id}">${esc(c.name)}</button>`).join('')}</div>
+          <input class="search" id="search" placeholder="Search items" value="${esc(UI.search)}" autocomplete="off">
+        </div>
+        <div class="items">
+          ${items.map((i) => {
+            const c = catById(i.catId);
+            const prices = i.variants.map((v) => v.price);
+            const min = Math.min(...prices), max = Math.max(...prices);
+            return `<button class="item ${i.soldOut ? 'soldout' : ''}" style="--c:${esc(c ? c.color : '#999')}" data-a="item" data-v="${i.id}">
+              <span class="name">${esc(i.name)}</span>
+              <span class="price">${min === max ? money(min) : `${money(min)} – ${money(max)}`}</span>
+            </button>`;
+          }).join('') || `<div class="empty">No items${q ? ' match your search' : ' in this category'}.</div>`}
+        </div>
+      </div>
+      <div class="ticket">
+        <div class="ticket-head">
+          <div class="row"><strong class="grow">${t.id ? `Ticket ${orderNo(t)}` : 'New ticket'}${t.table ? ` · Table ${esc(t.table)}` : ''}</strong>
+            ${t.customer ? `<span class="muted">${esc(t.customer)}</span>` : ''}
+            <button class="btn small ghost" data-a="ticket-more">⋯</button></div>
+          <div class="seg">${s.diningOptions.map((o) => `<button class="${t.type === o ? 'on' : ''}" data-a="type" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>
+          ${/dine/i.test(t.type) ? `<button class="btn small ghost" data-a="pick-table">${t.table ? `Table ${esc(t.table)} (change)` : 'Choose table'}</button>` : ''}
+          ${shiftWarn}
+        </div>
+        <div class="lines">
+          ${t.lines.length ? t.lines.map((l, idx) => `<div class="line ${l.sent ? 'sent' : ''}" data-a="line" data-v="${idx}">
+              <div class="qty">${l.qty}×</div>
+              <div class="desc"><div>${esc(l.name)}${l.variant && l.variant !== 'Regular' ? ` <span class="muted">(${esc(l.variant)})</span>` : ''}</div>
+                ${l.mods.length ? `<div class="mods">${l.mods.map((m) => esc(m.name) + (m.price ? ` +${money(m.price)}` : '')).join(', ')}</div>` : ''}
+                ${l.note ? `<div class="note">“${esc(l.note)}”</div>` : ''}</div>
+              <div class="amt">${money(Calc.fromCents(Calc.lineTotalCents(l)))}</div>
+            </div>`).join('') : '<div class="empty">Tap an item to start an order.</div>'}
+        </div>
+        <div class="totals">
+          ${tot.discount ? `<div class="r"><span>Subtotal</span><span>${money(tot.subtotal)}</span></div><div class="r"><span>Discount</span><span>−${money(tot.discount)}</span></div>` : ''}
+          ${tot.service ? `<div class="r"><span>Service charge ${s.serviceRate}%</span><span>${money(tot.service)}</span></div>` : ''}
+          ${tot.gst ? `<div class="r muted"><span>GST ${s.gstRate}%${tot.gstInclusive ? ' (included)' : ''}</span><span>${money(tot.gst)}</span></div>` : ''}
+          ${t.payments.length ? `<div class="r"><span>Paid</span><span>${money(Calc.paid(t))}</span></div>` : ''}
+          <div class="r grand"><span>${t.payments.length ? 'Balance' : 'Total'}</span><span>${money(t.payments.length ? balanceOf(t) : tot.total)}</span></div>
+        </div>
+        <div class="ticket-actions">
+          <button class="btn" data-a="clear-ticket">${t.id ? 'Close' : 'Clear'}</button>
+          <button class="btn" data-a="save-ticket" ${t.lines.length ? '' : 'disabled'}>Save &amp; send</button>
+          <button class="btn primary big charge" data-a="charge" ${t.lines.length ? '' : 'disabled'}>Charge ${money(t.payments.length ? balanceOf(t) : tot.total)}</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function addLine(item, variant, mods, qty, note) {
+    const t = UI.ticket;
+    const key = (l) => [l.itemId, l.variant, l.mods.map((m) => m.group + ':' + m.name).join('|'), l.note || ''].join('#');
+    const line = { itemId: item.id, name: item.name, variant: variant.name, unitPrice: variant.price, mods, qty, note: note || '', sent: false, catId: item.catId };
+    const existing = t.lines.find((l) => !l.sent && key(l) === key(line));
+    if (existing) existing.qty += qty; else t.lines.push(line);
+    render();
+  }
+
+  function tapItem(id) {
+    const item = itemById(id);
+    if (!item) return;
+    if (item.soldOut) return toast(`${item.name} is sold out.`);
+    if (item.variants.length === 1 && !item.groups.length) return addLine(item, item.variants[0], [], 1, '');
+    UI.modal = { type: 'item', itemId: id, variant: 0, sel: {}, qty: 1, note: '' };
+    render();
+  }
+
+  /* ----- Ticket persistence ----- */
+
+  function saveTicket(opts = {}) {
+    const t = UI.ticket;
+    if (!t.lines.length) return null;
+    const now = Date.now();
+    let o = t.id ? D.orders.find((x) => x.id === t.id) : null;
+    if (!o) {
+      o = { id: uid('o_'), no: nextOrderNo(), createdAt: now, staffId: UI.user.id, staffName: UI.user.name, status: 'open' };
+      D.orders.push(o);
+      t.id = o.id; t.no = o.no;
+    }
+    // Send any new lines to the kitchen.
+    const unsent = t.lines.filter((l) => !l.sent);
+    if (unsent.length && !opts.noKitchen) {
+      D.kitchen.push({
+        id: uid('k_'), orderId: o.id, no: o.no, type: t.type, table: t.table, customer: t.customer, createdAt: now, status: 'new',
+        lines: unsent.map((l) => ({ qty: l.qty, name: l.name, variant: l.variant, mods: l.mods.map((m) => m.name), note: l.note, done: false })),
+      });
+      unsent.forEach((l) => (l.sent = true));
+    }
+    Object.assign(o, JSON.parse(JSON.stringify({ type: t.type, table: t.table, customer: t.customer, lines: t.lines, discount: t.discount, payments: t.payments })), { updatedAt: now });
+    o.totals = totalsOf(o);
+    persist();
+    return o;
+  }
+
+  function loadOrder(id) {
+    const o = D.orders.find((x) => x.id === id);
+    if (!o) return;
+    UI.ticket = JSON.parse(JSON.stringify({ id: o.id, no: o.no, type: o.type, table: o.table, customer: o.customer || '', lines: o.lines, discount: o.discount, payments: o.payments || [] }));
+    UI.screen = 'register';
+    render();
+  }
+
+  function finishPayment() {
+    const o = saveTicket();
+    o.status = 'paid';
+    o.paidAt = Date.now();
+    o.paidBy = UI.user.name;
+    o.shiftId = openShift() ? openShift().id : null;
+    o.totals = totalsOf(o);
+    persist();
+    UI.ticket = newTicket();
+    UI.modal = { type: 'receipt', orderId: o.id, justPaid: true };
+    render();
+  }
+
+  /* ----- Open tickets / tables ----- */
+
+  function ticketsView() {
+    const n = +settings().tables || 0;
+    const open = openOrders();
+    const byTable = {};
+    open.forEach((o) => { if (o.table) byTable[o.table] = o; });
+    const others = open.filter((o) => !o.table);
+    const tiles = Array.from({ length: n }, (_, i) => {
+      const tn = String(i + 1);
+      const o = byTable[tn];
+      return `<button class="table-tile ${o ? 'busy' : ''}" data-a="table-tile" data-v="${tn}">
+        <div class="t">T${tn}</div>
+        ${o ? `<div><strong>${money(totalsOf(o).total)}</strong></div><div class="muted">${orderNo(o)} · ${fmtTime(o.createdAt)} · ${o.lines.reduce((s, l) => s + l.qty, 0)} items</div>` : '<div class="muted">Free</div>'}
+      </button>`;
+    }).join('');
+    return `<div class="page">
+      <h2>Tables</h2>
+      <div class="tables">${tiles || '<div class="muted">Set the number of tables in Settings.</div>'}</div>
+      <h2 style="margin-top:24px">Takeaway &amp; delivery tickets</h2>
+      ${others.length ? `<div class="card"><table><thead><tr><th>Ticket</th><th>Type</th><th>Customer</th><th>Time</th><th>By</th><th class="num">Total</th></tr></thead><tbody>
+        ${others.map((o) => `<tr data-a="open-order" data-v="${o.id}"><td><strong>${orderNo(o)}</strong></td><td>${esc(o.type)}</td><td>${esc(o.customer || '')}</td><td>${fmtTime(o.createdAt)}</td><td>${esc(o.staffName)}</td><td class="num">${money(totalsOf(o).total)}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="muted">No open takeaway or delivery tickets.</div>'}
+    </div>`;
+  }
+
+  /* ----- Kitchen display ----- */
+
+  function kitchenView() {
+    const active = D.kitchen.filter((t) => t.status !== 'done').sort((a, b) => a.createdAt - b.createdAt);
+    const recent = D.kitchen.filter((t) => t.status === 'done').sort((a, b) => b.doneAt - a.doneAt).slice(0, 1)[0];
+    const now = Date.now();
+    return `<div class="page">
+      <div class="row"><h2 class="grow">Kitchen orders</h2>${recent ? `<button class="btn small ghost" data-a="k-recall" data-v="${recent.id}">Recall last bumped (${orderNo(recent)})</button>` : ''}</div>
+      <div class="kds">${active.map((t) => {
+        const mins = Math.floor((now - t.createdAt) / 60000);
+        const cls = mins >= 15 ? 'late' : mins >= 8 ? 'warm' : '';
+        return `<div class="kticket ${cls}">
+          <header><span>${orderNo(t)} · ${esc(t.table ? 'Table ' + t.table : t.type)}</span><span>${mins} min</span></header>
+          ${t.customer ? `<div style="padding:6px 14px" class="muted">${esc(t.customer)}</div>` : ''}
+          <ul>${t.lines.map((l, i) => `<li class="${l.done ? 'done' : ''}" data-a="k-line" data-v="${t.id}" data-i="${i}">
+            <strong>${l.qty}×</strong> ${esc(l.name)}${l.variant && l.variant !== 'Regular' ? ` (${esc(l.variant)})` : ''}
+            ${l.mods.length ? `<div class="mods">${l.mods.map(esc).join(', ')}</div>` : ''}
+            ${l.note ? `<div class="note">“${esc(l.note)}”</div>` : ''}</li>`).join('')}</ul>
+          <footer><button class="btn ok" style="width:100%" data-a="k-done" data-v="${t.id}">Done</button></footer>
+        </div>`;
+      }).join('') || '<div class="empty">No orders waiting. 🍗</div>'}</div>
+    </div>`;
+  }
+
+  /* ----- Receipts (history, reprint, refund) ----- */
+
+  function receiptsView() {
+    const day = UI.receiptsDay;
+    const list = D.orders.filter((o) => o.status !== 'open' && dayKey(o.paidAt || o.createdAt) === day).sort((a, b) => (b.paidAt || 0) - (a.paidAt || 0));
+    return `<div class="page">
+      <div class="row"><h2 class="grow">Receipts</h2><label class="f" style="margin:0"><input type="date" id="receipts-day" value="${day}"></label></div>
+      <div class="card">${list.length ? `<table><thead><tr><th>Receipt</th><th>Time</th><th>Type</th><th>Payment</th><th>Status</th><th class="num">Total</th></tr></thead><tbody>
+        ${list.map((o) => `<tr data-a="view-receipt" data-v="${o.id}"><td><strong>${orderNo(o)}</strong></td><td>${fmtTime(o.paidAt || o.createdAt)}</td><td>${esc(o.type)}${o.table ? ' T' + esc(o.table) : ''}</td>
+          <td>${esc((o.payments || []).map((p) => p.method).join(' + '))}</td><td><span class="pill ${o.status}">${o.status}</span></td><td class="num">${money(o.totals ? o.totals.total : totalsOf(o).total)}</td></tr>`).join('')}
+      </tbody></table>` : '<div class="muted">No receipts on this day.</div>'}</div>
+    </div>`;
+  }
+
+  function receiptHTML(o) {
+    const s = settings();
+    const tot = o.totals || totalsOf(o);
+    const change = (o.payments || []).reduce((a, p) => a + (p.change || 0), 0);
+    return `<div class="receipt">
+      <div class="c big">${esc(s.businessName)}</div>
+      ${s.address ? `<div class="c">${esc(s.address)}</div>` : ''}
+      ${s.phone ? `<div class="c">Tel: ${esc(s.phone)}</div>` : ''}
+      ${s.gstRegNo ? `<div class="c">GST Reg No: ${esc(s.gstRegNo)}</div>` : ''}
+      <hr>
+      <div class="c big">${s.gstRegNo ? 'TAX INVOICE' : 'RECEIPT'}</div>
+      <div class="r"><span>Receipt ${orderNo(o)}</span><span>${esc(o.type)}${o.table ? ' T' + esc(o.table) : ''}</span></div>
+      <div class="r"><span>${fmtDateTime(o.paidAt || o.createdAt)}</span><span>${esc(o.paidBy || o.staffName || '')}</span></div>
+      ${o.customer ? `<div>Customer: ${esc(o.customer)}</div>` : ''}
+      <hr>
+      ${o.lines.map((l) => `<div class="r"><span>${l.qty} x ${esc(l.name)}${l.variant && l.variant !== 'Regular' ? ' (' + esc(l.variant) + ')' : ''}</span><span>${money(Calc.fromCents(Calc.lineTotalCents(l)))}</span></div>
+        ${l.mods.map((m) => `<div style="padding-left:12px">+ ${esc(m.name)}${m.price ? ' ' + money(m.price) : ''}</div>`).join('')}`).join('')}
+      <hr>
+      <div class="r"><span>Subtotal</span><span>${money(tot.subtotal)}</span></div>
+      ${tot.discount ? `<div class="r"><span>Discount</span><span>-${money(tot.discount)}</span></div>` : ''}
+      ${tot.service ? `<div class="r"><span>Service charge</span><span>${money(tot.service)}</span></div>` : ''}
+      ${tot.gst && !tot.gstInclusive ? `<div class="r"><span>GST ${s.gstRate}%</span><span>${money(tot.gst)}</span></div>` : ''}
+      <div class="r big"><span>TOTAL</span><span>${money(tot.total)}</span></div>
+      ${tot.gst && tot.gstInclusive ? `<div class="r"><span>Incl. GST ${s.gstRate}%</span><span>${money(tot.gst)}</span></div>` : ''}
+      <hr>
+      ${(o.payments || []).map((p) => `<div class="r"><span>${esc(p.method)}</span><span>${money(p.tendered || p.amount)}</span></div>`).join('')}
+      ${change ? `<div class="r"><span>Change</span><span>${money(change)}</span></div>` : ''}
+      ${o.status === 'refunded' ? `<hr><div class="c big">*** REFUNDED ${fmtDateTime(o.refundedAt)} ***</div>` : ''}
+      <hr>
+      <div class="c">${esc(s.receiptFooter)}</div>
+    </div>`;
+  }
+
+  function printReceipt(o) {
+    $('#print-area').innerHTML = receiptHTML(o);
+    setTimeout(() => window.print(), 50);
+  }
+
+  /* ----- Shift / cash drawer ----- */
+
+  function shiftCash(sh) {
+    let cash = Calc.toCents(sh.startCash);
+    D.orders.forEach((o) => {
+      if (o.shiftId !== sh.id) return;
+      (o.payments || []).forEach((p) => { if (p.method === 'Cash') cash += Calc.toCents(p.amount); });
+    });
+    D.orders.forEach((o) => {
+      if (o.refundShiftId !== sh.id) return;
+      (o.payments || []).forEach((p) => { if (p.method === 'Cash') cash -= Calc.toCents(p.amount); });
+    });
+    sh.moves.forEach((m) => { cash += (m.type === 'in' ? 1 : -1) * Calc.toCents(m.amount); });
+    return Calc.fromCents(cash);
+  }
+
+  function shiftSales(sh) {
+    const by = {};
+    let total = 0;
+    D.orders.filter((o) => o.shiftId === sh.id && o.status !== 'open').forEach((o) => {
+      (o.payments || []).forEach((p) => { by[p.method] = (by[p.method] || 0) + Calc.toCents(p.amount); total += Calc.toCents(p.amount); });
+    });
+    return { by, total };
+  }
+
+  function shiftView() {
+    const sh = openShift();
+    const past = D.shifts.filter((s) => s.closedAt).slice(-10).reverse();
+    if (!sh) {
+      return `<div class="page"><h2>Shift</h2>
+        <div class="card" style="max-width:420px"><p>No shift is open. Count the cash in the drawer and open a shift to start the day.</p>
+        <label class="f">Starting cash in drawer<input id="start-cash" type="number" inputmode="decimal" step="0.01" value="0"></label>
+        <button class="btn primary" data-a="open-shift">Open shift</button></div>
+        ${pastShifts(past)}</div>`;
+    }
+    const ss = shiftSales(sh);
+    return `<div class="page"><h2>Shift opened ${fmtDateTime(sh.openedAt)} by ${esc(sh.openedBy)}</h2>
+      <div class="grid-cards">
+        <div class="stat"><div class="k">Starting cash</div><div class="v">${money(sh.startCash)}</div></div>
+        <div class="stat"><div class="k">Expected cash in drawer</div><div class="v">${money(shiftCash(sh))}</div></div>
+        <div class="stat"><div class="k">Sales this shift</div><div class="v">${money(Calc.fromCents(ss.total))}</div></div>
+        ${Object.entries(ss.by).map(([m, c]) => `<div class="stat"><div class="k">${esc(m)}</div><div class="v">${money(Calc.fromCents(c))}</div></div>`).join('')}
+      </div>
+      <div class="two" style="margin-top:12px">
+        <div class="card"><h3 style="margin-top:0">Cash in / out</h3>
+          <label class="f">Amount<input id="move-amt" type="number" inputmode="decimal" step="0.01"></label>
+          <label class="f">Reason<input id="move-note" placeholder="e.g. bought ice, float top-up"></label>
+          <div class="row"><button class="btn" data-a="cash-move" data-v="in">Pay in</button><button class="btn" data-a="cash-move" data-v="out">Pay out</button></div>
+          ${sh.moves.length ? `<table style="margin-top:10px">${sh.moves.map((m) => `<tr><td>${fmtTime(m.at)}</td><td>${m.type === 'in' ? 'In' : 'Out'}</td><td>${esc(m.note)}</td><td class="num">${money(m.amount)}</td></tr>`).join('')}</table>` : ''}
+        </div>
+        <div class="card"><h3 style="margin-top:0">Close shift</h3>
+          <label class="f">Actual cash counted<input id="count-cash" type="number" inputmode="decimal" step="0.01"></label>
+          <button class="btn primary" data-a="close-shift">Close shift</button>
+          ${openOrders().length ? `<p class="muted">${openOrders().length} ticket(s) still open. They stay open across shifts.</p>` : ''}
+        </div>
+      </div>
+      ${pastShifts(past)}</div>`;
+  }
+
+  function pastShifts(list) {
+    if (!list.length) return '';
+    return `<h3>Recent shifts</h3><div class="card"><table><thead><tr><th>Opened</th><th>Closed</th><th>By</th><th class="num">Expected</th><th class="num">Counted</th><th class="num">Difference</th></tr></thead><tbody>
+      ${list.map((s) => { const diff = s.countedCash - s.expectedCash; return `<tr><td>${fmtDateTime(s.openedAt)}</td><td>${fmtDateTime(s.closedAt)}</td><td>${esc(s.openedBy)}</td><td class="num">${money(s.expectedCash)}</td><td class="num">${money(s.countedCash)}</td><td class="num" style="color:${Math.abs(diff) < 0.005 ? 'var(--ok)' : 'var(--bad)'}">${diff >= 0 ? '' : '−'}${money(Math.abs(diff))}</td></tr>`; }).join('')}
+    </tbody></table></div>`;
+  }
+
+  /* ----- Reports ----- */
+
+  function rangeBounds() {
+    const r = UI.report;
+    const start = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); };
+    const now = new Date();
+    if (r.range === 'today') return [start(now), start(now) + 864e5];
+    if (r.range === 'yesterday') return [start(now) - 864e5, start(now)];
+    if (r.range === '7d') return [start(now) - 6 * 864e5, start(now) + 864e5];
+    if (r.range === '30d') return [start(now) - 29 * 864e5, start(now) + 864e5];
+    return [start(r.from + 'T00:00'), start(r.to + 'T00:00') + 864e5];
+  }
+
+  function reportData() {
+    const [a, b] = rangeBounds();
+    const inR = (t) => t >= a && t < b;
+    const sold = D.orders.filter((o) => (o.status === 'paid' || o.status === 'refunded') && inR(o.paidAt));
+    const refunds = D.orders.filter((o) => o.status === 'refunded' && inR(o.refundedAt));
+    const sum = (list, f) => list.reduce((s, o) => s + Calc.toCents(f(o)), 0);
+    const gross = sum(sold, (o) => o.totals.subtotal);
+    const disc = sum(sold, (o) => o.totals.discount);
+    const svc = sum(sold, (o) => o.totals.service);
+    const gst = sum(sold, (o) => o.totals.gst) - sum(refunds, (o) => o.totals.gst);
+    const collected = sum(sold, (o) => o.totals.total);
+    const refunded = sum(refunds, (o) => o.totals.total);
+    const byPay = {}, byItem = {}, byCat = {}, byStaff = {}, byType = {}, byHour = Array(24).fill(0);
+    sold.forEach((o) => {
+      (o.payments || []).forEach((p) => { byPay[p.method] = (byPay[p.method] || 0) + Calc.toCents(p.amount); });
+      byStaff[o.paidBy || o.staffName] = (byStaff[o.paidBy || o.staffName] || 0) + Calc.toCents(o.totals.total);
+      byType[o.type] = (byType[o.type] || 0) + Calc.toCents(o.totals.total);
+      byHour[new Date(o.paidAt).getHours()] += Calc.toCents(o.totals.total);
+      o.lines.forEach((l) => {
+        const k = l.name + (l.variant && l.variant !== 'Regular' ? ` (${l.variant})` : '');
+        byItem[k] = byItem[k] || { qty: 0, cents: 0 };
+        byItem[k].qty += l.qty; byItem[k].cents += Calc.lineTotalCents(l);
+        const cat = (catById(l.catId || (itemById(l.itemId) || {}).catId) || { name: 'Other' }).name;
+        byCat[cat] = (byCat[cat] || 0) + Calc.lineTotalCents(l);
+      });
+    });
+    refunds.forEach((o) => (o.payments || []).forEach((p) => { byPay[p.method] = (byPay[p.method] || 0) - Calc.toCents(p.amount); }));
+    return { sold, refunds, gross, disc, svc, gst, collected, refunded, net: collected - refunded, byPay, byItem, byCat, byStaff, byType, byHour };
+  }
+
+  function barTable(title, obj, opts = {}) {
+    const rows = Object.entries(obj).map(([k, v]) => (typeof v === 'object' ? [k, v.cents, v.qty] : [k, v])).sort((x, y) => y[1] - x[1]);
+    const max = Math.max(1, ...rows.map((r) => r[1]));
+    return `<div class="card"><h3 style="margin-top:0">${title}</h3>${rows.length ? `<table>${opts.qty ? '<thead><tr><th>Item</th><th class="num">Qty</th><th></th><th class="num">Sales</th></tr></thead>' : ''}<tbody>
+      ${rows.slice(0, opts.limit || 999).map((r) => `<tr><td>${esc(r[0])}</td>${opts.qty ? `<td class="num">${r[2]}</td>` : ''}<td style="width:35%"><div class="bar" style="width:${(Math.max(0, r[1]) / max) * 100}%"></div></td><td class="num">${money(Calc.fromCents(r[1]))}</td></tr>`).join('')}
+    </tbody></table>` : '<div class="muted">No sales.</div>'}</div>`;
+  }
+
+  function reportsView() {
+    const r = UI.report;
+    const d = reportData();
+    const f = (c) => money(Calc.fromCents(c));
+    const hours = d.byHour.map((c, h) => [h, c]).filter(([, c]) => c);
+    const hourObj = {};
+    hours.forEach(([h, c]) => (hourObj[`${pad2(h)}:00`] = c));
+    const ranges = [['today', 'Today'], ['yesterday', 'Yesterday'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['custom', 'Custom']];
+    return `<div class="page">
+      <div class="row wrap"><h2 class="grow">Reports</h2>
+        <div class="seg">${ranges.map(([k, l]) => `<button class="${r.range === k ? 'on' : ''}" data-a="range" data-v="${k}">${l}</button>`).join('')}</div>
+        <button class="btn small" data-a="export-csv">Export CSV</button></div>
+      ${r.range === 'custom' ? `<div class="row" style="margin:8px 0"><label class="f">From<input type="date" id="rep-from" value="${r.from}"></label><label class="f">To<input type="date" id="rep-to" value="${r.to}"></label></div>` : ''}
+      <div class="grid-cards" style="margin:12px 0">
+        <div class="stat"><div class="k">Net sales</div><div class="v">${f(d.net)}</div></div>
+        <div class="stat"><div class="k">Receipts</div><div class="v">${d.sold.length}</div></div>
+        <div class="stat"><div class="k">Average ticket</div><div class="v">${f(d.sold.length ? Math.round(d.collected / d.sold.length) : 0)}</div></div>
+        <div class="stat"><div class="k">Gross (items)</div><div class="v">${f(d.gross)}</div></div>
+        <div class="stat"><div class="k">Discounts</div><div class="v">${f(d.disc)}</div></div>
+        <div class="stat"><div class="k">Refunds</div><div class="v">${f(d.refunded)}</div></div>
+        ${d.svc ? `<div class="stat"><div class="k">Service charge</div><div class="v">${f(d.svc)}</div></div>` : ''}
+        <div class="stat"><div class="k">GST</div><div class="v">${f(d.gst)}</div></div>
+      </div>
+      <div class="two">
+        ${barTable('By payment type', d.byPay)}
+        ${barTable('By dining option', d.byType)}
+        ${barTable('By category', d.byCat)}
+        ${barTable('By employee', d.byStaff)}
+      </div>
+      ${barTable('Top items', d.byItem, { qty: true, limit: 30 })}
+      ${barTable('Sales by hour', hourObj)}
+    </div>`;
+  }
+
+  function exportCSV() {
+    const d = reportData();
+    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [['Receipt', 'Date', 'Time', 'Status', 'Dining option', 'Table', 'Employee', 'Items', 'Subtotal', 'Discount', 'Service', 'GST', 'Total', 'Payments']];
+    d.sold.forEach((o) => rows.push([orderNo(o), dayKey(o.paidAt), fmtTime(o.paidAt), o.status, o.type, o.table || '', o.paidBy || o.staffName,
+      o.lines.map((l) => `${l.qty}x ${l.name}${l.variant !== 'Regular' ? ' (' + l.variant + ')' : ''}${l.mods.length ? ' [' + l.mods.map((m) => m.name).join(', ') + ']' : ''}`).join('; '),
+      o.totals.subtotal.toFixed(2), o.totals.discount.toFixed(2), o.totals.service.toFixed(2), o.totals.gst.toFixed(2), o.totals.total.toFixed(2),
+      (o.payments || []).map((p) => `${p.method} ${p.amount.toFixed(2)}`).join(' + ')]));
+    download(`nomnomgo-sales-${UI.report.range}-${dayKey()}.csv`, rows.map((r) => r.map(q).join(',')).join('\r\n'), 'text/csv');
+  }
+
+  function download(name, text, type) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  /* ----- Items (menu editor) ----- */
+
+  function itemsView() {
+    const tab = UI.itemsTab;
+    const tabs = [['items', 'Items'], ['categories', 'Categories'], ['modifiers', 'Modifiers'], ['import', 'Import from Loyverse']];
+    let body = '';
+    if (tab === 'items') {
+      body = D.categories.map((c) => {
+        const list = D.items.filter((i) => i.catId === c.id);
+        return `<div class="card"><h3 style="margin-top:0;color:${esc(c.color)}">${esc(c.name)} <span class="muted" style="font-size:14px">${list.length} items</span></h3>
+          <table><tbody>${list.map((i) => `<tr><td data-a="edit-item" data-v="${i.id}"><strong>${esc(i.name)}</strong>${!i.active ? ' <span class="pill">hidden</span>' : ''}
+            <div class="muted" style="font-size:13px">${i.variants.map((v) => `${esc(v.name)} ${money(v.price)}`).join(' · ')}${i.groups.length ? ' · ' + i.groups.map((g) => esc((groupById(g) || {}).name || '')).join(', ') : ''}</div></td>
+            <td class="right"><button class="btn small ${i.soldOut ? 'danger' : 'ghost'}" data-a="toggle-soldout" data-v="${i.id}">${i.soldOut ? 'Sold out' : 'In stock'}</button></td></tr>`).join('')}</tbody></table></div>`;
+      }).join('');
+      const orphans = D.items.filter((i) => !catById(i.catId));
+      if (orphans.length) body += `<div class="card"><h3>No category</h3>${orphans.map((i) => `<div data-a="edit-item" data-v="${i.id}" style="padding:8px 0">${esc(i.name)}</div>`).join('')}</div>`;
+      body = `<div class="row" style="margin-bottom:12px"><button class="btn primary" data-a="edit-item" data-v="">+ Add item</button><span class="muted">Tap an item to edit it. “Sold out” hides it from sale without deleting it.</span></div>` + body;
+    } else if (tab === 'categories') {
+      body = `<div class="card"><table><tbody>${D.categories.map((c, idx) => `<tr><td><span class="pill" style="background:${esc(c.color)};color:#fff">${esc(c.name)}</span></td>
+        <td class="right"><button class="btn small ghost" data-a="cat-move" data-v="${idx}" data-d="-1">↑</button> <button class="btn small ghost" data-a="cat-move" data-v="${idx}" data-d="1">↓</button>
+        <button class="btn small" data-a="edit-cat" data-v="${c.id}">Edit</button></td></tr>`).join('')}</tbody></table>
+        <button class="btn primary" style="margin-top:10px" data-a="edit-cat" data-v="">+ Add category</button></div>`;
+    } else if (tab === 'modifiers') {
+      body = `<div class="card"><table><tbody>${D.groups.map((g) => `<tr data-a="edit-group" data-v="${g.id}"><td><strong>${esc(g.name)}</strong>
+        <div class="muted" style="font-size:13px">${g.options.map((o) => esc(o.name) + (o.price ? ` +${money(o.price)}` : '')).join(', ') || 'No options yet'}</div></td>
+        <td class="muted">${g.min > 0 ? 'Required' : 'Optional'}${g.max > 1 ? `, up to ${g.max}` : ', pick 1'}</td></tr>`).join('')}</tbody></table>
+        <button class="btn primary" style="margin-top:10px" data-a="edit-group" data-v="">+ Add modifier group</button></div>`;
+    } else {
+      body = `<div class="card" style="max-width:720px"><h3 style="margin-top:0">Bring your menu over from Loyverse</h3>
+        <ol><li>In Loyverse Back Office, go to <strong>Items → Item list</strong> and press <strong>Export</strong>.</li>
+        <li>Copy the downloaded CSV file to this tablet (email, Google Drive or AirDrop).</li>
+        <li>Choose the file below. Item names, categories, variants (e.g. 6 pcs / 12 pcs) and prices come across. Loyverse doesn't export modifier options, so you'll fill those in afterwards.</li></ol>
+        <label class="chk"><input type="checkbox" id="imp-replace" checked> Replace the current menu (untick to add to it)</label>
+        <input type="file" id="imp-file" accept=".csv,text/csv"></div>`;
+    }
+    return `<div class="page"><div class="row wrap" style="margin-bottom:12px"><h2 class="grow" style="margin:0">Items</h2>
+      <div class="seg">${tabs.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-a="items-tab" data-v="${k}">${l}</button>`).join('')}</div></div>${body}</div>`;
+  }
+
+  /* ----- Settings ----- */
+
+  function settingsView() {
+    const s = settings();
+    const fld = (key, label, type = 'text', extra = '') => `<label class="f">${label}<input data-set="${key}" type="${type}" value="${esc(s[key])}" ${extra}></label>`;
+    const chk = (key, label) => `<label class="chk"><input type="checkbox" data-set="${key}" ${s[key] ? 'checked' : ''}> ${label}</label>`;
+    return `<div class="page">
+      <h2>Settings</h2>
+      <div class="two">
+        <div class="card"><h3 style="margin-top:0">Business &amp; receipt</h3>
+          ${fld('businessName', 'Business name')}
+          ${fld('address', 'Address')}
+          ${fld('phone', 'Phone')}
+          ${fld('gstRegNo', 'GST registration no. (leave blank if not GST-registered)')}
+          ${fld('receiptFooter', 'Receipt footer')}
+        </div>
+        <div class="card"><h3 style="margin-top:0">Tax &amp; charges</h3>
+          ${fld('gstRate', 'GST rate %', 'number', 'step="0.1" inputmode="decimal"')}
+          ${chk('gstInclusive', 'Menu prices already include GST (nett pricing)')}
+          ${fld('serviceRate', 'Service charge % (0 for none)', 'number', 'step="0.1" inputmode="decimal"')}
+          ${chk('serviceOnTakeaway', 'Also charge service on takeaway / delivery')}
+          ${fld('maxCashierDiscount', 'Max discount % a cashier can give', 'number', 'inputmode="numeric"')}
+        </div>
+        <div class="card"><h3 style="margin-top:0">PayNow</h3>
+          <label class="f">PayNow to<select data-set="paynowType"><option value="UEN" ${s.paynowType === 'UEN' ? 'selected' : ''}>Business UEN</option><option value="MOBILE" ${s.paynowType === 'MOBILE' ? 'selected' : ''}>Mobile number</option></select></label>
+          ${fld('paynowValue', 'UEN or mobile number')}
+          ${fld('paynowName', 'Name shown to customer')}
+          <p class="muted" style="font-size:13px">At checkout the tablet shows a PayNow QR with the exact amount. Staff confirm on your bank app that the money arrived before tapping “Received”.</p>
+        </div>
+        <div class="card"><h3 style="margin-top:0">Floor &amp; dining options</h3>
+          ${fld('tables', 'Number of tables', 'number', 'inputmode="numeric"')}
+          <label class="f">Dining options (comma separated)<input data-set="diningOptions" value="${esc(s.diningOptions.join(', '))}"></label>
+        </div>
+      </div>
+      <div class="card"><div class="row"><h3 class="grow" style="margin:0">Staff</h3><button class="btn small primary" data-a="edit-staff" data-v="">+ Add staff</button></div>
+        <table><thead><tr><th>Name</th><th>Role</th><th>PIN</th></tr></thead><tbody>
+        ${D.staff.map((p) => `<tr data-a="edit-staff" data-v="${p.id}"><td>${esc(p.name)}</td><td>${p.role === 'manager' ? 'Manager (full access)' : 'Cashier'}</td><td>••••</td></tr>`).join('')}
+        </tbody></table></div>
+      <div class="card"><h3 style="margin-top:0">Data on this tablet</h3>
+        <p class="muted">Everything is stored on this tablet and works without internet. Export a backup regularly (e.g. weekly) and keep it in Google Drive.</p>
+        <div class="row wrap"><button class="btn" data-a="backup">Export backup</button>
+          <label class="btn" style="display:inline-flex;align-items:center">Restore backup<input type="file" id="restore-file" accept=".json,application/json" hidden></label>
+          <button class="btn danger" data-a="clear-sales">Clear sales history</button>
+          <button class="btn danger" data-a="factory-reset">Reset everything</button></div>
+      </div>
+    </div>`;
+  }
+
+  /* ---------------- Modals ---------------- */
+
+  function renderModal() {
+    const root = $('#modal-root');
+    const m = UI.modal;
+    if (!m) { root.innerHTML = ''; return; }
+    const views = { item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal };
+    const body = views[m.type] ? views[m.type](m) : '';
+    root.innerHTML = `<div class="backdrop" data-a="backdrop">${body}</div>`;
+  }
+
+  const modalShell = (title, body, footer, wide) => `<div class="modal ${wide ? 'wide' : ''}"><header><h3>${title}</h3><button class="btn small ghost" data-a="close-modal">✕</button></header><div class="body">${body}</div>${footer ? `<footer>${footer}</footer>` : ''}</div>`;
+
+  function itemModalPrice(m) {
+    const item = itemById(m.itemId);
+    const v = item.variants[m.variant];
+    const mods = selectedMods(m);
+    return (v.price + mods.reduce((s, x) => s + x.price, 0)) * m.qty;
+  }
+
+  function selectedMods(m) {
+    const out = [];
+    const item = itemById(m.itemId);
+    item.groups.forEach((gid) => {
+      const g = groupById(gid);
+      if (!g) return;
+      (m.sel[gid] || []).forEach((oi) => { const o = g.options[oi]; if (o) out.push({ group: g.name, name: o.name, price: o.price }); });
+    });
+    return out;
+  }
+
+  function itemModal(m) {
+    const item = itemById(m.itemId);
+    const groups = item.groups.map(groupById).filter((g) => g && g.options.length);
+    const missing = groups.filter((g) => (m.sel[g.id] || []).length < g.min);
+    return modalShell(esc(item.name), `
+      ${item.variants.length > 1 ? `<div class="opt-group"><h4>Size</h4><div class="opts">${item.variants.map((v, i) => `<button class="opt ${m.variant === i ? 'on' : ''}" data-a="m-variant" data-v="${i}">${esc(v.name)}<small>${money(v.price)}</small></button>`).join('')}</div></div>` : ''}
+      ${groups.map((g) => `<div class="opt-group"><h4>${esc(g.name)} <small>${g.min > 0 ? 'Required' : 'Optional'}${g.max > 1 ? ` · up to ${g.max}` : ''}</small></h4>
+        <div class="opts">${g.options.map((o, i) => `<button class="opt ${(m.sel[g.id] || []).includes(i) ? 'on' : ''}" data-a="m-opt" data-g="${g.id}" data-v="${i}">${esc(o.name)}${o.price ? `<small>+${money(o.price)}</small>` : ''}</button>`).join('')}</div></div>`).join('')}
+      <label class="f">Note for kitchen<input id="m-note" value="${esc(m.note)}" placeholder="e.g. sauce on the side"></label>
+      <div class="stepper"><button data-a="m-qty" data-v="-1">−</button><span class="n">${m.qty}</span><button data-a="m-qty" data-v="1">+</button></div>`,
+      `<span class="grow muted">${missing.length ? 'Choose ' + missing.map((g) => esc(g.name)).join(', ') : ''}</span>
+       <button class="btn primary big" data-a="m-add" ${missing.length ? 'disabled' : ''}>Add ${money(itemModalPrice(m))}</button>`);
+  }
+
+  function lineModal(m) {
+    const l = UI.ticket.lines[m.idx];
+    if (!l) return '';
+    const locked = l.sent && !isMgr();
+    return modalShell(esc(l.name), `
+      ${l.sent ? `<p class="muted">Already sent to the kitchen.${locked ? ' Only a manager can reduce or remove it.' : ''}</p>` : ''}
+      <div class="stepper"><button data-a="l-qty" data-v="-1" ${locked ? 'disabled' : ''}>−</button><span class="n">${l.qty}</span><button data-a="l-qty" data-v="1">+</button></div>
+      <label class="f" style="margin-top:12px">Note for kitchen<input id="l-note" value="${esc(l.note)}" ${l.sent ? 'disabled' : ''}></label>`,
+      `<button class="btn danger" data-a="l-remove" ${locked ? 'disabled' : ''}>Remove</button><span class="grow"></span><button class="btn primary" data-a="l-done">Done</button>`);
+  }
+
+  function tableModal() {
+    const n = +settings().tables || 0;
+    const busy = new Set(openOrders().filter((o) => o.id !== UI.ticket.id).map((o) => o.table));
+    return modalShell('Choose table', `<div class="tables">${Array.from({ length: n }, (_, i) => String(i + 1)).map((t) => `<button class="table-tile ${busy.has(t) ? 'busy' : ''}" data-a="set-table" data-v="${t}"><div class="t">T${t}</div><div class="muted">${busy.has(t) ? 'Occupied' : 'Free'}</div></button>`).join('')}</div>`);
+  }
+
+  function ticketMoreModal() {
+    const t = UI.ticket;
+    const d = t.discount || { kind: 'percent', value: 0 };
+    return modalShell('Ticket options', `
+      <label class="f">Customer name / phone<input id="tm-customer" value="${esc(t.customer)}" placeholder="For takeaway or delivery"></label>
+      <h4>Discount</h4>
+      <div class="row"><div class="seg" style="width:200px"><button class="${d.kind === 'percent' ? 'on' : ''}" data-a="tm-kind" data-v="percent">%</button><button class="${d.kind === 'amount' ? 'on' : ''}" data-a="tm-kind" data-v="amount">$</button></div>
+        <input id="tm-disc" type="number" inputmode="decimal" step="0.01" value="${d.value || ''}" style="padding:11px;border-radius:10px;border:1px solid var(--line);width:120px"></div>
+      <div class="row wrap" style="margin-top:8px">${[5, 10, 15, 20].map((p) => `<button class="btn small ghost" data-a="tm-quick" data-v="${p}">${p}%</button>`).join('')}</div>
+      ${!isMgr() ? `<p class="muted">Cashiers can give up to ${settings().maxCashierDiscount}% off.</p>` : ''}
+      ${t.id && isMgr() && !t.payments.length ? `<hr style="margin:16px 0;border:0;border-top:1px solid var(--line)"><button class="btn danger" data-a="void-ticket">Void this ticket</button>` : ''}`,
+      `<button class="btn primary" data-a="tm-save">Apply</button>`);
+  }
+
+  function payModal(m) {
+    const t = UI.ticket;
+    const due = balanceOf(t);
+    const s = settings();
+    const amt = m.amount === '' ? NaN : parseFloat(m.amount);
+    let right = '';
+    if (m.method === 'Cash') {
+      const change = !isNaN(amt) && amt > due ? amt - due : 0;
+      right = `<label class="f">Cash received<input id="pay-amt" type="number" inputmode="decimal" step="0.01" value="${esc(m.amount)}" placeholder="${due.toFixed(2)}"></label>
+        <div class="quick">${Calc.cashSuggestions(due).map((v) => `<button data-a="pay-quick" data-v="${v}">${money(v)}</button>`).join('')}</div>
+        <div style="margin-top:14px;font-size:22px">Change: <strong>${money(change)}</strong></div>`;
+    } else if (m.method === 'PayNow') {
+      const payAmt = isNaN(amt) ? due : Math.min(amt, due);
+      if (!s.paynowValue) right = `<p>Set up your PayNow UEN or mobile number in <strong>Settings</strong> to show a QR here.</p><p class="muted">You can still record a PayNow payment received another way.</p>`;
+      else {
+        let src = '';
+        try {
+          const qr = qrcode(0, 'M');
+          qr.addData(PayNow.payload({ proxyType: s.paynowType, proxyValue: s.paynowValue, merchantName: s.paynowName || s.businessName, amount: payAmt, reference: 'NNG' + (t.no || '') }));
+          qr.make();
+          src = qr.createDataURL(6, 2);
+        } catch (e) { console.error(e); }
+        right = `<div class="qr">${src ? `<img src="${src}" alt="PayNow QR code">` : '<p>Could not make the QR code.</p>'}<div><strong>${money(payAmt)}</strong> to ${esc(s.paynowName || s.businessName)}</div><div class="muted">Check your bank app shows the payment before tapping Received.</div></div>`;
+      }
+      right += `<label class="f" style="margin-top:8px">Amount (change for split bill)<input id="pay-amt" type="number" inputmode="decimal" step="0.01" value="${esc(m.amount)}" placeholder="${due.toFixed(2)}"></label>`;
+    } else {
+      right = `<p>Take ${m.method === 'Card' ? 'the card payment on your card terminal' : 'the payment'}, then tap the button below.</p>
+        <label class="f">Amount (change for split bill)<input id="pay-amt" type="number" inputmode="decimal" step="0.01" value="${esc(m.amount)}" placeholder="${due.toFixed(2)}"></label>`;
+    }
+    const label = m.method === 'Cash' ? 'Cash received' : m.method === 'PayNow' ? 'PayNow received' : `${m.method} payment done`;
+    const methods = ['Cash', 'Card', 'PayNow', 'GrabPay', 'Other'];
+    return modalShell(`Charge ${t.no ? orderNo(t) : ''}`, `<div class="pay-grid">
+        <div><div class="muted">Amount due</div><div class="due">${money(due)}</div>
+          ${t.payments.length ? `<div class="muted">Paid so far: ${t.payments.map((p) => `${esc(p.method)} ${money(p.amount)}`).join(', ')}</div>` : ''}
+          <div class="methods" style="margin-top:14px">${methods.map((x) => `<button class="${m.method === x ? 'on' : ''}" data-a="pay-method" data-v="${x}">${x}</button>`).join('')}</div></div>
+        <div>${right}</div></div>`,
+      `<button class="btn primary big" data-a="pay-confirm">${label}</button>`, true);
+  }
+
+  function receiptModal(m) {
+    const o = D.orders.find((x) => x.id === m.orderId);
+    if (!o) return '';
+    const change = (o.payments || []).reduce((a, p) => a + (p.change || 0), 0);
+    return modalShell(m.justPaid ? `Paid ✓${change ? ` · Change ${money(change)}` : ''}` : `Receipt ${orderNo(o)}`,
+      `<div style="background:#eee;padding:12px;border-radius:12px">${receiptHTML(o)}</div>`,
+      `${!m.justPaid && isMgr() && o.status === 'paid' ? '<button class="btn danger" data-a="refund" data-v="' + o.id + '">Refund</button>' : ''}<span class="grow"></span>
+       <button class="btn" data-a="print-receipt" data-v="${o.id}">Print receipt</button>
+       <button class="btn primary" data-a="close-modal">${m.justPaid ? 'New sale' : 'Close'}</button>`);
+  }
+
+  function editItemModal(m) {
+    const i = m.draft;
+    return modalShell(i.id ? 'Edit item' : 'New item', `
+      <label class="f">Name<input id="ei-name" value="${esc(i.name)}"></label>
+      <label class="f">Category<select id="ei-cat">${D.categories.map((c) => `<option value="${c.id}" ${c.id === i.catId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+      <h4>Sizes / variants and prices</h4>
+      ${i.variants.map((v, idx) => `<div class="row" style="margin-bottom:6px"><input class="grow" data-var-name="${idx}" value="${esc(v.name)}" placeholder="e.g. 6 pcs" style="padding:10px;border-radius:10px;border:1px solid var(--line)">
+        <input data-var-price="${idx}" type="number" inputmode="decimal" step="0.01" value="${v.price}" style="width:110px;padding:10px;border-radius:10px;border:1px solid var(--line)">
+        <button class="btn small danger" data-a="ei-del-var" data-v="${idx}" ${i.variants.length < 2 ? 'disabled' : ''}>✕</button></div>`).join('')}
+      <button class="btn small ghost" data-a="ei-add-var">+ Add size</button>
+      <h4>Modifiers</h4>
+      ${D.groups.map((g) => `<label class="chk"><input type="checkbox" data-grp="${g.id}" ${i.groups.includes(g.id) ? 'checked' : ''}> ${esc(g.name)}</label>`).join('')}
+      <label class="chk"><input type="checkbox" id="ei-active" ${i.active ? 'checked' : ''}> Show on sale screen</label>`,
+      `${i.id ? '<button class="btn danger" data-a="ei-delete">Delete</button>' : ''}<span class="grow"></span><button class="btn primary" data-a="ei-save">Save</button>`);
+  }
+
+  function editCatModal(m) {
+    const c = m.draft;
+    const colors = ['#d9480f', '#9c36b5', '#e8590c', '#2b8a3e', '#1971c2', '#c2255c', '#5f3dc4', '#0b7285', '#495057'];
+    return modalShell(c.id ? 'Edit category' : 'New category', `
+      <label class="f">Name<input id="ec-name" value="${esc(c.name)}"></label>
+      <div class="row wrap">${colors.map((x) => `<button data-a="ec-color" data-v="${x}" style="width:44px;height:44px;border-radius:10px;background:${x};outline:${c.color === x ? '3px solid #000' : 'none'}"></button>`).join('')}</div>`,
+      `${c.id ? '<button class="btn danger" data-a="ec-delete">Delete</button>' : ''}<span class="grow"></span><button class="btn primary" data-a="ec-save">Save</button>`);
+  }
+
+  function editGroupModal(m) {
+    const g = m.draft;
+    return modalShell(g.id ? 'Edit modifier group' : 'New modifier group', `
+      <label class="f">Name<input id="eg-name" value="${esc(g.name)}" placeholder="e.g. Flavour"></label>
+      <div class="two"><label class="f">Customer must pick at least<input id="eg-min" type="number" inputmode="numeric" value="${g.min}"></label>
+      <label class="f">Customer can pick up to<input id="eg-max" type="number" inputmode="numeric" value="${g.max}"></label></div>
+      <h4>Options</h4>
+      ${g.options.map((o, idx) => `<div class="row" style="margin-bottom:6px"><input class="grow" data-opt-name="${idx}" value="${esc(o.name)}" style="padding:10px;border-radius:10px;border:1px solid var(--line)">
+        <input data-opt-price="${idx}" type="number" inputmode="decimal" step="0.01" value="${o.price}" style="width:110px;padding:10px;border-radius:10px;border:1px solid var(--line)">
+        <button class="btn small danger" data-a="eg-del-opt" data-v="${idx}">✕</button></div>`).join('')}
+      <button class="btn small ghost" data-a="eg-add-opt">+ Add option</button>`,
+      `${g.id ? '<button class="btn danger" data-a="eg-delete">Delete</button>' : ''}<span class="grow"></span><button class="btn primary" data-a="eg-save">Save</button>`);
+  }
+
+  function editStaffModal(m) {
+    const p = m.draft;
+    return modalShell(p.id ? 'Edit staff' : 'New staff', `
+      <label class="f">Name<input id="es-name" value="${esc(p.name)}"></label>
+      <label class="f">4-digit PIN<input id="es-pin" inputmode="numeric" maxlength="4" value="${esc(p.pin)}"></label>
+      <label class="f">Role<select id="es-role"><option value="cashier" ${p.role === 'cashier' ? 'selected' : ''}>Cashier: sell, open tickets, kitchen, shift</option><option value="manager" ${p.role === 'manager' ? 'selected' : ''}>Manager: everything incl. reports, menu, refunds</option></select></label>`,
+      `${p.id ? '<button class="btn danger" data-a="es-delete">Delete</button>' : ''}<span class="grow"></span><button class="btn primary" data-a="es-save">Save</button>`);
+  }
+
+  function confirmModal(m) {
+    return `<div class="modal" style="width:min(460px,100%)"><div class="body" style="padding:24px 20px;font-size:18px">${esc(m.text)}</div>
+      <footer><button class="btn" data-a="confirm-no">Cancel</button><button class="btn primary" data-a="confirm-yes">Yes</button></footer></div>`;
+  }
+
+  function importResultModal(m) {
+    return modalShell('Import finished', `<p>Imported <strong>${m.items}</strong> items in <strong>${m.cats}</strong> categories.</p>${m.warnings.length ? `<ul>${m.warnings.slice(0, 20).map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}`, '<button class="btn primary" data-a="close-modal">OK</button>');
+  }
+
+  /* ---------------- Actions ---------------- */
+
+  // In-app confirmation (browser confirm() boxes are clumsy on tablets and blocked in some viewers).
+  // Returns true when the user has just tapped "Yes" for this key; otherwise asks and returns false.
+  function confirmed(key, text, rerun) {
+    if (UI._confirmed === key) { UI._confirmed = null; return true; }
+    if (!rerun) return false;
+    UI.modal = { type: 'confirm', text, key, rerun, prev: UI.modal };
+    render();
+    return false;
+  }
+
+  const A = {
+    pin(v) {
+      if (v === 'C') UI.pin = '';
+      else if (v === '⌫') UI.pin = UI.pin.slice(0, -1);
+      else if (UI.pin.length < 4) UI.pin += v;
+      if (UI.pin.length === 4) {
+        const who = D.staff.find((p) => p.pin === UI.pin);
+        UI.pin = '';
+        if (who) { UI.user = who; UI.screen = 'register'; }
+        else { render(); const d = $('#dots'); d.classList.add('shake'); return; }
+      }
+      render();
+    },
+    logout() { UI.user = null; UI.modal = null; render(); },
+    nav(v) { UI.screen = v; UI.modal = null; render(); },
+    cat(v) { UI.cat = v; UI.search = ''; render(); },
+    item(v) { tapItem(v); },
+    line(v) { UI.modal = { type: 'line', idx: +v }; render(); },
+    type(v) { UI.ticket.type = v; if (!/dine/i.test(v)) UI.ticket.table = null; render(); },
+    'pick-table'() { UI.modal = { type: 'table' }; render(); },
+    'set-table'(v) {
+      const clash = openOrders().find((o) => o.table === v && o.id !== UI.ticket.id);
+      if (clash && !UI.ticket.lines.length) { UI.modal = null; loadOrder(clash.id); return; }
+      if (clash) return toast(`Table ${v} already has an open ticket (${orderNo(clash)}).`);
+      UI.ticket.table = v; UI.modal = null; render();
+    },
+    'ticket-more'() { UI.modal = { type: 'ticketMore', kind: (UI.ticket.discount || {}).kind || 'percent' }; render(); },
+    'tm-kind'(v) { UI.ticket.discount = Object.assign({ value: 0 }, UI.ticket.discount, { kind: v }); UI.ticket.customer = $('#tm-customer').value; render(); },
+    'tm-quick'(v) { $('#tm-disc').value = v; UI.ticket.discount = { kind: 'percent', value: +v }; UI.ticket.customer = $('#tm-customer').value; render(); },
+    'tm-save'() {
+      const t = UI.ticket;
+      const val = parseFloat($('#tm-disc').value) || 0;
+      const kind = (t.discount || {}).kind || 'percent';
+      if (!isMgr() && val > 0) {
+        const sub = totalsOf(Object.assign({}, t, { discount: null })).subtotal;
+        const pct = kind === 'percent' ? val : (val / (sub || 1)) * 100;
+        if (pct > (+settings().maxCashierDiscount || 0) + 1e-9) return toast(`Discounts over ${settings().maxCashierDiscount}% need a manager.`);
+      }
+      t.discount = val > 0 ? { kind, value: val } : null;
+      t.customer = $('#tm-customer').value.trim();
+      UI.modal = null;
+      if (t.id) saveTicket({ noKitchen: true });
+      render();
+    },
+    'void-ticket'() {
+      if (!confirmed('void', 'Void this ticket? It will be removed from open tickets.', () => A['void-ticket']())) return;
+      const o = D.orders.find((x) => x.id === UI.ticket.id);
+      if (o) { o.status = 'void'; o.voidedBy = UI.user.name; o.voidedAt = Date.now(); }
+      D.kitchen.forEach((k) => { if (k.orderId === UI.ticket.id) k.status = 'done'; });
+      persist(); UI.ticket = newTicket(); UI.modal = null; render(); toast('Ticket voided.');
+    },
+    'clear-ticket'() {
+      const t = UI.ticket;
+      if (!t.id && t.lines.length && !confirmed('clear', 'Clear this ticket? Items not saved will be lost.', () => A['clear-ticket']())) return;
+      if (t.id && t.lines.some((l) => !l.sent)) { saveTicket(); toast(`Saved ${orderNo(t)} and sent new items to the kitchen.`); }
+      UI.ticket = newTicket(); render();
+    },
+    'save-ticket'() {
+      const t = UI.ticket;
+      if (/dine/i.test(t.type) && !t.table) { UI.modal = { type: 'table' }; render(); return toast('Choose a table first.'); }
+      const o = saveTicket();
+      toast(`Saved ${orderNo(o)}${o.table ? ' for table ' + o.table : ''}. Sent to kitchen.`);
+      UI.ticket = newTicket(); render();
+    },
+    charge() {
+      if (!UI.ticket.lines.length) return;
+      if (!UI.ticket.id) saveTicket(); // gives it a number and sends to kitchen
+      UI.modal = { type: 'pay', method: 'Cash', amount: '' };
+      render();
+    },
+    'pay-method'(v) { UI.modal.method = v; UI.modal.amount = ''; render(); },
+    'pay-quick'(v) { UI.modal.amount = String(v); render(); },
+    'pay-confirm'() {
+      const t = UI.ticket;
+      const due = balanceOf(t);
+      const m = UI.modal;
+      const inp = $('#pay-amt');
+      let entered = inp && inp.value !== '' ? parseFloat(inp.value) : due;
+      if (isNaN(entered) || entered <= 0) return toast('Enter an amount.');
+      entered = Math.round(entered * 100) / 100;
+      const applied = Math.min(entered, due);
+      const p = { method: m.method, amount: applied, at: Date.now(), by: UI.user.name };
+      if (m.method === 'Cash') { p.tendered = entered; p.change = Math.round((entered - applied) * 100) / 100; }
+      else if (entered > due) return toast(`${m.method} amount can't be more than ${money(due)}.`);
+      t.payments.push(p);
+      if (balanceOf(t) <= 0.0001) finishPayment();
+      else { saveTicket({ noKitchen: true }); UI.modal = { type: 'pay', method: m.method, amount: '' }; render(); toast(`${money(applied)} received. ${money(balanceOf(t))} left to pay.`); }
+    },
+    'print-receipt'(v) { const o = D.orders.find((x) => x.id === v); if (o) printReceipt(o); },
+    refund(v) {
+      const o = D.orders.find((x) => x.id === v);
+      if (!o || !confirmed('refund', `Refund ${orderNo(o)} for ${money(o.totals.total)}? Give the money back the same way it was paid.`, () => A.refund(v))) return;
+      o.status = 'refunded'; o.refundedAt = Date.now(); o.refundedBy = UI.user.name; o.refundShiftId = openShift() ? openShift().id : null;
+      persist(); render(); toast('Refunded.');
+    },
+    'view-receipt'(v) { UI.modal = { type: 'receipt', orderId: v }; render(); },
+    'open-order'(v) { loadOrder(v); },
+    'table-tile'(v) {
+      const o = openOrders().find((x) => x.table === v);
+      if (o) return loadOrder(o.id);
+      UI.ticket = newTicket({ type: settings().diningOptions.find((d) => /dine/i.test(d)) || 'Dine in', table: v });
+      UI.screen = 'register'; render();
+    },
+    'k-line'(v, el) { const k = D.kitchen.find((x) => x.id === v); if (k) { const l = k.lines[+el.dataset.i]; l.done = !l.done; persist(); UI._keepScroll = true; render(); } },
+    'k-done'(v) { const k = D.kitchen.find((x) => x.id === v); if (k) { k.status = 'done'; k.doneAt = Date.now(); persist(); UI._keepScroll = true; render(); } },
+    'k-recall'(v) { const k = D.kitchen.find((x) => x.id === v); if (k) { k.status = 'new'; persist(); render(); } },
+    'open-shift'() {
+      const v = parseFloat($('#start-cash').value) || 0;
+      D.shifts.push({ id: uid('sh_'), openedAt: Date.now(), openedBy: UI.user.name, startCash: v, moves: [] });
+      persist(); render(); toast('Shift opened.');
+    },
+    'cash-move'(v) {
+      const amt = parseFloat($('#move-amt').value);
+      if (!(amt > 0)) return toast('Enter an amount.');
+      openShift().moves.push({ type: v, amount: amt, note: $('#move-note').value.trim(), at: Date.now(), by: UI.user.name });
+      persist(); render();
+    },
+    'close-shift'() {
+      const inp = $('#count-cash').value;
+      if (inp === '') return toast('Count the cash in the drawer first.');
+      const sh = openShift();
+      sh.expectedCash = shiftCash(sh); sh.countedCash = parseFloat(inp) || 0; sh.closedAt = Date.now(); sh.closedBy = UI.user.name;
+      persist(); render();
+      const diff = sh.countedCash - sh.expectedCash;
+      toast(Math.abs(diff) < 0.005 ? 'Shift closed. Cash matches.' : `Shift closed. Cash is ${diff > 0 ? 'over' : 'short'} by ${money(Math.abs(diff))}.`);
+    },
+    range(v) { UI.report.range = v; render(); },
+    'export-csv'() { exportCSV(); },
+    'items-tab'(v) { UI.itemsTab = v; render(); },
+    'toggle-soldout'(v) { const i = itemById(v); i.soldOut = !i.soldOut; persist(); UI._keepScroll = true; render(); },
+    'edit-item'(v) {
+      const src = v ? itemById(v) : { id: '', name: '', catId: UI.cat || (D.categories[0] || {}).id, variants: [{ name: 'Regular', price: 0 }], groups: [], active: true, soldOut: false };
+      UI.modal = { type: 'editItem', draft: JSON.parse(JSON.stringify(src)) }; render();
+    },
+    'ei-add-var'() { readItemDraft(); UI.modal.draft.variants.push({ name: '', price: 0 }); render(); },
+    'ei-del-var'(v) { readItemDraft(); UI.modal.draft.variants.splice(+v, 1); render(); },
+    'ei-save'() {
+      readItemDraft();
+      const d = UI.modal.draft;
+      if (!d.name.trim()) return toast('Give the item a name.');
+      d.variants = d.variants.filter((x) => x.name.trim() || x.price);
+      if (!d.variants.length) d.variants = [{ name: 'Regular', price: 0 }];
+      d.variants.forEach((x) => { if (!x.name.trim()) x.name = 'Regular'; });
+      if (d.id) Object.assign(itemById(d.id), d); else D.items.push(Object.assign(d, { id: uid('i_') }));
+      persist(); UI.modal = null; UI._keepScroll = true; render(); toast('Item saved.');
+    },
+    'ei-delete'() { if (!confirmed('del-item', 'Delete this item?', () => A['ei-delete']())) return; D.items = D.items.filter((i) => i.id !== UI.modal.draft.id); persist(); UI.modal = null; render(); },
+    'edit-cat'(v) { UI.modal = { type: 'editCat', draft: v ? Object.assign({}, catById(v)) : { id: '', name: '', color: '#d9480f' } }; render(); },
+    'ec-color'(v) { UI.modal.draft.name = $('#ec-name').value; UI.modal.draft.color = v; render(); },
+    'ec-save'() {
+      const d = UI.modal.draft; d.name = $('#ec-name').value.trim();
+      if (!d.name) return toast('Give the category a name.');
+      if (d.id) Object.assign(catById(d.id), d); else D.categories.push(Object.assign(d, { id: uid('c_') }));
+      persist(); UI.modal = null; render();
+    },
+    'ec-delete'() {
+      const id = UI.modal.draft.id;
+      if (D.items.some((i) => i.catId === id)) return toast('Move or delete the items in this category first.');
+      D.categories = D.categories.filter((c) => c.id !== id); persist(); UI.modal = null; render();
+    },
+    'cat-move'(v, el) {
+      const i = +v, j = i + +el.dataset.d;
+      if (j < 0 || j >= D.categories.length) return;
+      [D.categories[i], D.categories[j]] = [D.categories[j], D.categories[i]]; persist(); render();
+    },
+    'edit-group'(v) { UI.modal = { type: 'editGroup', draft: v ? JSON.parse(JSON.stringify(groupById(v))) : { id: '', name: '', min: 0, max: 1, options: [{ name: '', price: 0 }] } }; render(); },
+    'eg-add-opt'() { readGroupDraft(); UI.modal.draft.options.push({ name: '', price: 0 }); render(); },
+    'eg-del-opt'(v) { readGroupDraft(); UI.modal.draft.options.splice(+v, 1); render(); },
+    'eg-save'() {
+      readGroupDraft();
+      const d = UI.modal.draft;
+      if (!d.name.trim()) return toast('Give the group a name.');
+      d.options = d.options.filter((o) => o.name.trim());
+      d.min = Math.max(0, d.min | 0); d.max = Math.max(1, d.max | 0, d.min);
+      if (d.id) Object.assign(groupById(d.id), d); else D.groups.push(Object.assign(d, { id: uid('g_') }));
+      persist(); UI.modal = null; render();
+    },
+    'eg-delete'() {
+      if (!confirmed('del-group', 'Delete this modifier group? It will be removed from all items.', () => A['eg-delete']())) return;
+      const id = UI.modal.draft.id;
+      D.groups = D.groups.filter((g) => g.id !== id); D.items.forEach((i) => (i.groups = i.groups.filter((g) => g !== id)));
+      persist(); UI.modal = null; render();
+    },
+    'edit-staff'(v) { UI.modal = { type: 'editStaff', draft: v ? Object.assign({}, D.staff.find((p) => p.id === v)) : { id: '', name: '', pin: '', role: 'cashier' } }; render(); },
+    'es-save'() {
+      const d = UI.modal.draft;
+      d.name = $('#es-name').value.trim(); d.pin = $('#es-pin').value.trim(); d.role = $('#es-role').value;
+      if (!d.name) return toast('Enter a name.');
+      if (!/^\d{4}$/.test(d.pin)) return toast('PIN must be 4 digits.');
+      if (D.staff.some((p) => p.pin === d.pin && p.id !== d.id)) return toast('Someone already uses that PIN.');
+      const others = D.staff.filter((p) => p.id !== d.id);
+      if (d.role !== 'manager' && !others.some((p) => p.role === 'manager')) return toast('Keep at least one manager.');
+      if (d.id) Object.assign(D.staff.find((p) => p.id === d.id), d); else D.staff.push(Object.assign(d, { id: uid('s_') }));
+      if (UI.user && UI.user.id === d.id) UI.user = D.staff.find((p) => p.id === d.id);
+      persist(); UI.modal = null; render();
+    },
+    'es-delete'() {
+      const id = UI.modal.draft.id;
+      const rest = D.staff.filter((p) => p.id !== id);
+      if (!rest.some((p) => p.role === 'manager')) return toast('Keep at least one manager.');
+      if (!confirmed('del-staff', 'Delete this staff member?', () => A['es-delete']())) return;
+      D.staff = rest; persist(); UI.modal = null; render();
+    },
+    backup() { download(`nomnomgo-pos-backup-${dayKey()}.json`, JSON.stringify(D), 'application/json'); },
+    'clear-sales'() {
+      if (!confirmed('clear-sales', 'Delete ALL sales, tickets, kitchen orders and shifts on this tablet? Export a backup first. This cannot be undone.', () => A['clear-sales']())) return;
+      D.orders = []; D.kitchen = []; D.shifts = []; D.seq = { date: '', n: 0 }; persist(); UI.ticket = newTicket(); render(); toast('Sales history cleared.');
+    },
+    'factory-reset'() {
+      if (!confirmed('reset', 'Reset EVERYTHING (menu, staff, settings and sales) to the starting demo? This cannot be undone.', () => A['factory-reset']())) return;
+      localStorage.removeItem(Store.KEY); location.reload();
+    },
+    'close-modal'() { UI.modal = null; render(); },
+    'confirm-yes'() { const m = UI.modal; UI.modal = m.prev; UI._confirmed = m.key; m.rerun(); UI._confirmed = null; },
+    'confirm-no'() { UI.modal = UI.modal.prev; render(); },
+    backdrop(v, el, ev) { if (ev.target === el && UI.modal && !['pay', 'confirm'].includes(UI.modal.type)) { UI.modal = null; render(); } },
+    'm-variant'(v) { UI.modal.note = $('#m-note').value; UI.modal.variant = +v; render(); },
+    'm-opt'(v, el) {
+      const m = UI.modal; m.note = $('#m-note').value;
+      const g = groupById(el.dataset.g); const i = +v;
+      const cur = m.sel[g.id] || [];
+      if (cur.includes(i)) m.sel[g.id] = cur.filter((x) => x !== i);
+      else if (g.max <= 1) m.sel[g.id] = [i];
+      else if (cur.length < g.max) m.sel[g.id] = cur.concat(i);
+      else return toast(`Up to ${g.max} for ${g.name}.`);
+      render();
+    },
+    'm-qty'(v) { const m = UI.modal; m.note = $('#m-note').value; m.qty = Math.max(1, m.qty + +v); render(); },
+    'm-add'() {
+      const m = UI.modal; const item = itemById(m.itemId);
+      const note = $('#m-note').value.trim();
+      UI.modal = null;
+      addLine(item, item.variants[m.variant], selectedMods(m), m.qty, note);
+    },
+    'l-qty'(v) {
+      const l = UI.ticket.lines[UI.modal.idx];
+      if (!l.sent) l.note = $('#l-note').value.trim();
+      l.qty = Math.max(1, l.qty + +v); render();
+    },
+    'l-remove'() {
+      const l = UI.ticket.lines[UI.modal.idx];
+      UI.ticket.lines.splice(UI.modal.idx, 1); UI.modal = null;
+      if (l.sent && UI.ticket.id) { saveTicket({ noKitchen: true }); toast('Removed. Tell the kitchen if they already started it.'); }
+      render();
+    },
+    'l-done'() {
+      const l = UI.ticket.lines[UI.modal.idx];
+      if (l && !l.sent) l.note = $('#l-note').value.trim();
+      UI.modal = null;
+      if (l && l.sent && UI.ticket.id) saveTicket({ noKitchen: true });
+      render();
+    },
+  };
+
+  function readItemDraft() {
+    const d = UI.modal.draft;
+    d.name = $('#ei-name').value;
+    d.catId = $('#ei-cat').value;
+    d.active = $('#ei-active').checked;
+    d.variants = d.variants.map((v, i) => ({ name: $(`[data-var-name="${i}"]`).value, price: Math.round((parseFloat($(`[data-var-price="${i}"]`).value) || 0) * 100) / 100 }));
+    d.groups = D.groups.filter((g) => $(`[data-grp="${g.id}"]`).checked).map((g) => g.id);
+  }
+
+  function readGroupDraft() {
+    const d = UI.modal.draft;
+    d.name = $('#eg-name').value;
+    d.min = parseInt($('#eg-min').value, 10) || 0;
+    d.max = parseInt($('#eg-max').value, 10) || 1;
+    d.options = d.options.map((o, i) => ({ name: $(`[data-opt-name="${i}"]`).value, price: Math.round((parseFloat($(`[data-opt-price="${i}"]`).value) || 0) * 100) / 100 }));
+  }
+
+  /* ---------------- Events ---------------- */
+
+  document.addEventListener('click', (ev) => {
+    const el = ev.target.closest('[data-a]');
+    if (!el) return;
+    const fn = A[el.dataset.a];
+    if (fn) fn(el.dataset.v, el, ev);
+  });
+
+  document.addEventListener('input', (ev) => {
+    const el = ev.target;
+    if (el.id === 'search') {
+      UI.search = el.value;
+      const pos = el.selectionStart;
+      render();
+      const s = $('#search'); s.focus(); s.setSelectionRange(pos, pos);
+    } else if (el.id === 'pay-amt' && UI.modal && UI.modal.type === 'pay' && UI.modal.method === 'Cash') {
+      UI.modal.amount = el.value;
+      const due = balanceOf(UI.ticket); const a = parseFloat(el.value);
+      const box = el.closest('div').querySelector('strong');
+      if (box) box.textContent = money(!isNaN(a) && a > due ? a - due : 0);
+    }
+  });
+
+  document.addEventListener('change', (ev) => {
+    const el = ev.target;
+    if (el.dataset.set) {
+      const k = el.dataset.set;
+      let v = el.type === 'checkbox' ? el.checked : el.value;
+      if (el.type === 'number') v = parseFloat(v) || 0;
+      if (k === 'diningOptions') v = String(v).split(',').map((s) => s.trim()).filter(Boolean);
+      if (k === 'diningOptions' && !v.length) v = ['Dine in', 'Takeaway'];
+      D.settings[k] = v; persist(); toast('Saved.');
+      if (k === 'diningOptions') UI.ticket.type = v[0];
+    } else if (el.id === 'pay-amt' && UI.modal && UI.modal.type === 'pay') {
+      UI.modal.amount = el.value; if (UI.modal.method === 'PayNow') render();
+    } else if (el.id === 'receipts-day') { UI.receiptsDay = el.value || dayKey(); render(); }
+    else if (el.id === 'rep-from' || el.id === 'rep-to') { UI.report[el.id === 'rep-from' ? 'from' : 'to'] = el.value; render(); }
+    else if (el.id === 'imp-file' && el.files[0]) {
+      const replace = $('#imp-replace').checked;
+      el.files[0].text().then((text) => {
+        try {
+          const r = Loyverse.importItems(text, uid);
+          const apply = () => {
+          if (replace) {
+            D.categories = r.categories; D.items = r.items; D.groups = r.groups;
+          } else {
+            r.categories.forEach((c) => { const ex = D.categories.find((x) => x.name === c.name); if (ex) r.items.forEach((i) => { if (i.catId === c.id) i.catId = ex.id; }); else D.categories.push(c); });
+            r.groups.forEach((g) => { const ex = D.groups.find((x) => x.name === g.name); if (ex) r.items.forEach((i) => (i.groups = i.groups.map((x) => (x === g.id ? ex.id : x)))); else D.groups.push(g); });
+            D.items.push(...r.items);
+          }
+          UI.cat = (D.categories[0] || {}).id;
+          persist();
+          UI.modal = { type: 'importResult', items: r.items.length, cats: r.categories.length, warnings: r.warnings };
+          render();
+          };
+          el.value = '';
+          if (!replace || confirmed('import', `Replace the current menu with ${r.items.length} items from Loyverse?`, () => { if (confirmed('import')) apply(); })) apply();
+        } catch (e) { toast(e.message); }
+      });
+    } else if (el.id === 'restore-file' && el.files[0]) {
+      el.files[0].text().then((text) => {
+        try {
+          const d = JSON.parse(text);
+          if (!d.items || !d.settings) throw new Error('Not a NomNomGo backup file.');
+          const go = () => { localStorage.setItem(Store.KEY, JSON.stringify(d)); location.reload(); };
+          el.value = '';
+          if (confirmed('restore', 'Replace everything on this tablet with this backup?', () => { if (confirmed('restore')) go(); })) go();
+        } catch (e) { toast(e.message); }
+      });
+    }
+  });
+
+  // Keep screens in sync if the POS is open in two tabs on the same device (e.g. kitchen view in a second window).
+  window.addEventListener('storage', (e) => {
+    if (e.key !== Store.KEY || !e.newValue) return;
+    const fresh = JSON.parse(e.newValue);
+    Object.keys(fresh).forEach((k) => (D[k] = fresh[k]));
+    if (!UI.modal) render();
+  });
+  window.addEventListener('online', render);
+  window.addEventListener('offline', render);
+  setInterval(() => { if (UI.user && UI.screen === 'kitchen' && !UI.modal) { UI._keepScroll = true; render(); } }, 30000);
+
+  // Expose for debugging / tests.
+  window.NNG = { D, UI, render, A };
+  render();
+})();
