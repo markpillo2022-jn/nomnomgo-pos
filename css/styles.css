@@ -303,17 +303,27 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
 .card-tile.done .lbl { background: rgba(255,255,255,.25); }
 .card-tile.done.dine { background: #2b8a3e; border-color: #2b8a3e; }
 .card-tile.done.take { background: #1971c2; border-color: #1971c2; }
-.card-tile.done.deliv { background: #7048e8; border-color: #7048e8; }
+.card-tile.done.deliv { background: #fcc419; border-color: #fab005; color: #3b2f00; }
+.card-tile.done.deliv .s { color: #3b2f00; }
+.card-tile.done.quick { background: #7048e8; border-color: #7048e8; }
+.card-tile.quick-tile .t { font-size: 22px; }
 .legend { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); margin-left: 10px; }
 .legend i { width: 14px; height: 14px; border-radius: 4px; border: 2px solid var(--line); background: #fff; }
 .legend i.pending { background: #fff4e6; border-color: #f08c00; }
 .legend i.dine { background: #2b8a3e; border-color: #2b8a3e; }
 .legend i.take { background: #1971c2; border-color: #1971c2; }
+.legend i.quick { background: #7048e8; border-color: #7048e8; }
+.legend i.deliv { background: #fcc419; border-color: #fab005; }
 .pill.type-dine { background: #d3f9d8; color: #1e6b2e; }
 .pill.type-take { background: #d0ebff; color: #1864ab; }
-.pill.type-deliv { background: #e5dbff; color: #5f3dc4; }
+.pill.type-deliv { background: #fff3bf; color: #7a5b00; }
+.pill.type-quick { background: #e5dbff; color: #5f3dc4; }
+.seg button { min-width: 0; }
 @media (max-width: 760px) { .card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } .card-tile { min-height: 104px; padding: 8px 4px; } .card-tile .t { font-size: 24px; } .legend { margin-left: 0; margin-right: 8px; } }
 .card-tile .timer { margin-top: 4px; font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; color: #fff; background: #f08c00; border-radius: 10px; padding: 2px 10px; }
 .card-tile .timer.warn { background: #e8590c; }
 .card-tile .timer.late { background: var(--bad); animation: pulse 1.2s infinite; }
 @keyframes pulse { 50% { opacity: .65; } }
+/* Dining options on the ticket: 2 per row so 4 options stay readable */
+.ticket-head .seg { flex-wrap: wrap; }
+.ticket-head .seg button { flex: 1 1 40%; padding: 9px 6px; }

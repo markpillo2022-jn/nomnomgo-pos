@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 18';
+  const APP_VERSION = '1 Dec 2026 · 19';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -71,9 +71,11 @@
   const mins = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
   // Live waiting time, e.g. 4:07 or 1:02:30
   const clock = (ms) => { const t = Math.max(0, Math.floor(ms / 1000)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, x = t % 60; return (h ? h + ':' + pad2(m) : m) + ':' + pad2(x); };
-  const typeClass = (t) => (/dine/i.test(t) ? 'dine' : /take/i.test(t) ? 'take' : 'deliv');
+  const typeClass = (t) => (/dine/i.test(t) ? 'dine' : /take/i.test(t) ? 'take' : /quick/i.test(t) ? 'quick' : 'deliv');
   // Only dine-in orders get a card. Take out, delivery and quick walk-in sales are called by order number.
-  const needsCard = () => true;
+  // Every order gets a card, except a Quick order (e.g. a walk-in buying a drink): no card, no waiting.
+  const isQuick = (t) => /quick/i.test((t && t.type) || t || '');
+  const needsCard = (t) => !isQuick(t);
 
   function nextOrderNo() {
     const t = dayKey();
@@ -343,6 +345,7 @@
     o.paidAt = Date.now();
     if (o.discount) audit(o.discount.kind === 'sc' ? 'Senior/PWD discount' : 'Discount', `${orderNo(o)}: ${discountLabel(o)}${o.discount.idNo ? ' · ID ' + o.discount.idNo : ''}`, totalsOf(o).discount + (totalsOf(o).vatExempt || 0));
     o.paidBy = UI.user.name;
+    if (isQuick(o)) { o.servedAt = o.paidAt; o.servedBy = UI.user.name; }
     o.shiftId = openShift() ? openShift().id : null;
     o.totals = totalsOf(o);
     persist();
@@ -364,11 +367,30 @@
     const n = +settings().cards || 0;
     const mgr = isMgr();
     const today = dayKey();
-    const tiles = Array.from({ length: n }, (_, i) => {
+    const todays = D.orders.filter((o) => dayKey(o.createdAt) === today && o.status !== 'void');
+    const quicks = todays.filter((o) => isQuick(o) && !o.table).sort((a, b) => a.createdAt - b.createdAt);
+    const after = {}; // card number -> quick orders that came right after it
+    quicks.forEach((q) => {
+      const prev = todays.filter((o) => o.table && o.createdAt <= q.createdAt).sort((a, b) => b.createdAt - a.createdAt)[0];
+      const key = prev ? prev.table : '0';
+      (after[key] = after[key] || []).push(q);
+    });
+    const quickTile = (o) => {
+      const unpaid = o.status === 'open';
+      return `<button class="card-tile quick-tile ${unpaid ? 'pending unpaid' : 'done quick'}" ${unpaid ? `data-a="open-order" data-v="${o.id}"` : ''}>
+        <div class="lbl">Quick order</div>
+        <div class="t">${orderNo(o)}</div>
+        <div class="s">${unpaid ? 'Not paid' : 'Completed ✓'}</div>
+        <div class="times">${o.paidAt ? `Paid ${fmtTime(o.paidAt)}` : `Ordered ${fmtTime(o.createdAt)}`}</div>
+        ${mgr ? `<div class="m">${money(totalsOf(o).total)}</div>` : ''}
+      </button>`;
+    };
+    const quickAfter = (c) => (after[c] || []).map(quickTile).join('');
+    const tiles = quickAfter('0') + Array.from({ length: n }, (_, i) => {
       const c = String(i + 1);
       const list = cardOrdersOn(c, today);
       const o = list[list.length - 1];
-      if (!o) return `<button class="card-tile free" data-a="table-tile" data-v="${c}"><div class="lbl">&nbsp;</div><div class="t">${c}</div><div class="s">Free</div></button>`;
+      if (!o) return `<button class="card-tile free" data-a="table-tile" data-v="${c}"><div class="lbl">&nbsp;</div><div class="t">${c}</div><div class="s">Free</div></button>` + quickAfter(c);
       const unpaid = o.status === 'open';
       const done = !!o.servedAt || !(o.status === 'open' || o.status === 'paid');
       const cls = unpaid ? 'pending unpaid' : done ? 'done ' + typeClass(o.type) : 'pending';
@@ -380,15 +402,15 @@
         <div class="times">${o.paidAt ? `Paid ${fmtTime(o.paidAt)}` : `Ordered ${fmtTime(o.createdAt)}`}${o.servedAt ? `<br>Served ${fmtTime(o.servedAt)}<br><strong>Took ${mins(o.servedAt - o.createdAt)}</strong>` : ''}</div>
         ${done ? '' : `<div class="timer" data-since="${o.createdAt}">${clock(Date.now() - o.createdAt)}</div>`}
         ${mgr ? `<div class="m">${money(totalsOf(o).total)} · ${orderNo(o)}</div>` : ''}
-      </button>`;
+      </button>` + quickAfter(c);
     }).join('');
-    const noCard = openOrders().filter((o) => !o.table);
+    const noCard = openOrders().filter((o) => !o.table && !isQuick(o));
     const served = D.orders.filter((o) => o.servedAt && dayKey(o.servedAt) === today);
     const cnt = (re) => served.filter((o) => re.test(o.type)).length;
     return `<div class="page">
       <div class="row wrap" style="margin-bottom:10px"><h2 class="grow" style="margin:0">Orders</h2>
-        <span class="legend"><i class="pending"></i>Waiting</span><span class="legend"><i class="dine"></i>Dine in done</span><span class="legend"><i class="take"></i>Take out done</span><span class="legend"><i class="free"></i>Free</span></div>
-      <div class="muted" style="margin:-4px 0 10px;font-weight:600">Served today: ${cnt(/dine/i)} dine in · ${cnt(/take/i)} take out${cnt(/deliv/i) ? ` · ${cnt(/deliv/i)} delivery` : ''}</div>
+        <span class="legend"><i class="pending"></i>Waiting</span><span class="legend"><i class="dine"></i>Dine in done</span><span class="legend"><i class="take"></i>Take out done</span><span class="legend"><i class="quick"></i>Quick order</span><span class="legend"><i class="deliv"></i>Delivery done</span><span class="legend"><i class="free"></i>Free</span></div>
+      <div class="muted" style="margin:-4px 0 10px;font-weight:600">Served today: ${cnt(/dine/i)} dine in · ${cnt(/take/i)} take out · ${cnt(/quick/i)} quick · ${cnt(/deliv/i)} delivery</div>
       <div class="card-grid">${tiles || '<div class="muted">Set the number of cards in Settings.</div>'}</div>
       ${noCard.length ? `<h3 style="margin-top:22px">Older orders without a card, not paid yet</h3><div class="card-grid">
         ${noCard.map((o) => `<button class="card-tile pending unpaid" data-a="open-order" data-v="${o.id}"><div class="lbl">${esc(o.type)}</div><div class="t">${orderNo(o)}</div><div class="s">Not paid</div></button>`).join('')}
@@ -737,17 +759,18 @@
     const [a, b] = rangeBounds();
     const list = D.orders.filter((o) => o.servedAt && o.servedAt >= a && o.servedAt < b).sort((x, y) => x.servedAt - y.servedAt);
     const group = (re) => { const g = list.filter((o) => re.test(o.type)); const avg = g.length ? g.reduce((t, o) => t + (o.servedAt - o.createdAt), 0) / g.length : 0; return { n: g.length, avg }; };
-    const dine = group(/dine/i), take = group(/take/i), del = group(/deliv/i);
+    const dine = group(/dine/i), take = group(/take/i), del = group(/deliv/i), quick = group(/quick/i);
     const waiting = D.orders.filter((o) => o.status === 'paid' && !o.servedAt && o.paidAt > Date.now() - 12 * 3600e3).length;
     return `<div class="card"><h3 style="margin-top:0">Orders served &amp; serving time</h3>
       <div class="grid-cards" style="margin-bottom:12px">
         <div class="stat"><div class="k">Dine in served</div><div class="v">${dine.n}</div><div class="muted">avg ${mins(dine.avg)}</div></div>
         <div class="stat"><div class="k">Take out served</div><div class="v">${take.n}</div><div class="muted">avg ${mins(take.avg)}</div></div>
-        ${del.n ? `<div class="stat"><div class="k">Delivery served</div><div class="v">${del.n}</div><div class="muted">avg ${mins(del.avg)}</div></div>` : ''}
+        <div class="stat"><div class="k">Delivery served</div><div class="v">${del.n}</div><div class="muted">avg ${mins(del.avg)}</div></div>
+        <div class="stat"><div class="k">Quick orders</div><div class="v">${quick.n}</div><div class="muted">no waiting time</div></div>
         <div class="stat"><div class="k">Paid, not marked completed</div><div class="v">${waiting}</div></div>
       </div>
       ${list.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Card</th><th>Order</th><th>Type</th><th>Ordered</th><th>Paid</th><th>Served</th><th class="num">Time taken</th></tr></thead><tbody>
-      ${list.slice().reverse().map((o) => `<tr><td><strong>${esc(cardTag(o.table, o) || '-')}</strong></td><td>${orderNo(o)}</td><td><span class="pill type-${typeClass(o.type)}">${esc(o.type)}</span></td><td>${fmtTime(o.createdAt)}</td><td>${o.paidAt ? fmtTime(o.paidAt) : '-'}</td><td>${fmtTime(o.servedAt)}</td><td class="num"><strong>${mins(o.servedAt - o.createdAt)}</strong></td></tr>`).join('')}
+      ${list.slice().reverse().map((o) => `<tr><td><strong>${esc(cardTag(o.table, o) || '-')}</strong></td><td>${orderNo(o)}</td><td><span class="pill type-${typeClass(o.type)}">${esc(o.type)}</span></td><td>${fmtTime(o.createdAt)}</td><td>${o.paidAt ? fmtTime(o.paidAt) : '-'}</td><td>${fmtTime(o.servedAt)}</td><td class="num"><strong>${isQuick(o) ? '-' : mins(o.servedAt - o.createdAt)}</strong></td></tr>`).join('')}
       </tbody></table></div>` : '<p class="muted">No orders marked completed in this period.</p>'}</div>`;
   }
 

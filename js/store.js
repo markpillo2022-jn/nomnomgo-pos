@@ -9,7 +9,7 @@
     const menu = JSON.parse(JSON.stringify(root.DEFAULT_MENU || { categories: [], groups: [], items: [] }));
     const categories = menu.categories, items = menu.items, groups2 = menu.groups;
     return {
-      version: 4,
+      version: 5,
       settings: {
         businessName: 'NomNomGo',
         address: '',
@@ -25,7 +25,7 @@
         serviceRate: 0,
         serviceOnTakeaway: false,
         cards: 30,
-        diningOptions: ['Dine in', 'Take out', 'Delivery'],
+        diningOptions: ['Dine in', 'Take out', 'Quick order', 'Delivery'],
         paymentMethods: ['Cash', 'GCash', 'Maya', 'Card', 'Other'],
         cashNotes: [20, 50, 100, 200, 500, 1000],
         qrImages: {},
@@ -80,6 +80,12 @@
           const fresh = defaultData().settings;
           for (const k of ['printMode', 'paperWidth', 'printReceiptAuto', 'printKitchen', 'openDrawer']) if (d.settings[k] === undefined) d.settings[k] = fresh[k];
           d.version = 4;
+        }
+        if (d.version < 5) { // Quick order: no card, no waiting (walk-in drinks etc.)
+          const o = d.settings.diningOptions || [];
+          if (!o.some((x) => /quick/i.test(x))) { const i = o.findIndex((x) => /take/i.test(x)); o.splice(i >= 0 ? i + 1 : o.length, 0, 'Quick order'); }
+          d.settings.diningOptions = o;
+          d.version = 5;
         }
         return d;
       }
