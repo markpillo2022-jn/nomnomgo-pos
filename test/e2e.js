@@ -53,11 +53,8 @@ const path = require('path');
   if (!(await page.$('#m-price'))) throw new Error('should require a price');
   await page.fill('#m-price', '159');
   await click('[data-a=m-add]');
+  if (await page.$('[data-a=pick-table]')) throw new Error('take out should not ask for a card');
   await click('[data-a=charge]');
-  await page.waitForSelector('[data-a=set-table][data-v="3"]');
-  await shot('04a-cards');
-  await click('[data-a=set-table][data-v="3"]'); // in use: refused
-  await click('[data-a=set-table][data-v="5"]');
   await page.waitForSelector('.due');
   await shot('04-pay-cash');
   await click('[data-a=pay-quick][data-v="200"]');
@@ -78,8 +75,16 @@ const path = require('path');
   const scTotal = await page.textContent('.grand span:last-child');
   if (scTotal !== '₱92.14') throw new Error('senior total ' + scTotal);
   await shot('05b-senior');
-  await click('[data-a=clear-ticket]');
-  await click('[data-a=confirm-yes]');
+  // Dine in needs a card: card 3 is taken, so use card 5, then pay exact cash
+  await click('[data-a=charge]');
+  await page.waitForSelector('[data-a=set-table][data-v="3"]');
+  await shot('04a-cards');
+  await click('[data-a=set-table][data-v="3"]'); // in use: refused
+  await click('[data-a=set-table][data-v="5"]');
+  await page.waitForSelector('.due');
+  await click('[data-a=pay-confirm]');
+  await page.waitForSelector('.receipt');
+  await click('[data-a=close-modal]');
 
   // Card 5 is paid but still preparing; card 3 is unpaid
   await click('[data-a=nav][data-v=tickets]');
@@ -90,10 +95,11 @@ const path = require('path');
   // Kitchen
   await click('[data-a=nav][data-v=kitchen]');
   const kt = await page.$$('.kticket');
-  if (kt.length !== 2) throw new Error('kitchen tickets ' + kt.length);
+  if (kt.length !== 3) throw new Error('kitchen tickets ' + kt.length);
   await shot('06-kitchen');
   await click('.kticket [data-a=k-done]');
-  await click('.kticket [data-a=k-done]'); // both done: card 5 frees, card 3 stays (unpaid)
+  await click('.kticket [data-a=k-done]');
+  await click('.kticket [data-a=k-done]'); // all done: card 5 frees, card 3 stays (unpaid)
   await click('[data-a=nav][data-v=tickets]');
   if (await page.$('.table-tile.busy[data-v="5"]')) throw new Error('card 5 should be free');
 
@@ -115,14 +121,14 @@ const path = require('path');
   // Reports
   await click('[data-a=nav][data-v=reports]');
   const net = await page.textContent('.stat .v');
-  if (net !== '₱656.00') throw new Error('net sales ' + net);
+  if (net !== '₱748.14') throw new Error('net sales ' + net);
   await shot('08-reports');
 
   // Close shift: expected 150 + 159 cash
   await click('[data-a=nav][data-v=shift]');
   const expected = await page.textContent('.stat:nth-child(2) .v');
-  if (expected !== '₱309.00') throw new Error('expected cash ' + expected);
-  await page.fill('#count-cash', '309');
+  if (expected !== '₱401.14') throw new Error('expected cash ' + expected);
+  await page.fill('#count-cash', '401.14');
   await click('[data-a=close-shift]');
 
   // Refund a receipt through the in-app confirmation

@@ -54,6 +54,8 @@
     return o ? { order: o, state: o.status === 'open' ? 'unpaid' : 'preparing' } : null;
   }
   const cardLabel = (c) => `Card ${c}`;
+  // Only dine-in orders get a card. Take out, delivery and quick walk-in sales are called by order number.
+  const needsCard = (t) => /dine/i.test(t.type);
 
   function nextOrderNo() {
     const t = dayKey();
@@ -160,7 +162,7 @@
             ${t.customer ? `<span class="muted">${esc(t.customer)}</span>` : ''}
             <button class="btn small ghost" data-a="ticket-more">⋯</button></div>
           <div class="seg">${s.diningOptions.map((o) => `<button class="${t.type === o ? 'on' : ''}" data-a="type" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>
-          <button class="btn small ${t.table ? 'ghost' : 'primary'}" data-a="pick-table">${t.table ? `${cardLabel(esc(t.table))} (change)` : 'Choose card no.'}</button>
+          ${needsCard(t) ? `<button class="btn small ${t.table ? 'ghost' : 'primary'}" data-a="pick-table">${t.table ? `${cardLabel(esc(t.table))} (change)` : 'Choose card no.'}</button>` : ''}
           ${shiftWarn}
         </div>
         <div class="lines">
@@ -279,7 +281,7 @@
       <h2>Cards</h2>
       <p class="muted" style="margin-top:-6px">Tap a card to see or add to its order. A card frees up when the kitchen taps Done.</p>
       <div class="tables">${tiles || '<div class="muted">Set the number of cards in Settings.</div>'}</div>
-      ${noCard.length ? `<h2 style="margin-top:24px">Open orders without a card</h2><div class="card"><table><thead><tr><th>Order</th><th>Type</th><th>Customer</th><th>Time</th><th class="num">Total</th></tr></thead><tbody>
+      ${noCard.length ? `<h2 style="margin-top:24px">Take out &amp; other unpaid orders (no card)</h2><div class="card"><table><thead><tr><th>Order</th><th>Type</th><th>Customer</th><th>Time</th><th class="num">Total</th></tr></thead><tbody>
         ${noCard.map((o) => `<tr data-a="open-order" data-v="${o.id}"><td><strong>${orderNo(o)}</strong></td><td>${esc(o.type)}</td><td>${esc(o.customer || '')}</td><td>${fmtTime(o.createdAt)}</td><td class="num">${money(totalsOf(o).total)}</td></tr>`).join('')}
       </tbody></table></div>` : ''}
     </div>`;
@@ -854,7 +856,12 @@
     cat(v) { UI.cat = v; UI.search = ''; render(); },
     item(v) { tapItem(v); },
     line(v) { UI.modal = { type: 'line', idx: +v }; render(); },
-    type(v) { UI.ticket.type = v; render(); },
+    type(v) {
+      UI.ticket.type = v;
+      if (!needsCard(UI.ticket)) UI.ticket.table = null;
+      if (UI.ticket.id) saveTicket({ noKitchen: true });
+      render();
+    },
     'pick-table'() { UI.modal = { type: 'table' }; render(); },
     'set-table'(v) {
       const u = cardUse(v, UI.ticket.id);
@@ -910,14 +917,14 @@
     },
     'save-ticket'() {
       const t = UI.ticket;
-      if (!t.table) { UI.afterCard = 'save-ticket'; UI.modal = { type: 'table' }; render(); return toast('Choose the card number first.'); }
+      if (needsCard(t) && !t.table) { UI.afterCard = 'save-ticket'; UI.modal = { type: 'table' }; render(); return toast('Choose the card number first.'); }
       const o = saveTicket();
-      toast(`Saved ${orderNo(o)} on card ${o.table}. Sent to kitchen.`);
+      toast(`Saved ${orderNo(o)}${o.table ? ' on card ' + o.table : ''}. Sent to kitchen.`);
       UI.ticket = newTicket(); render();
     },
     charge() {
       if (!UI.ticket.lines.length) return;
-      if (!UI.ticket.table) { UI.afterCard = 'charge'; UI.modal = { type: 'table' }; render(); return toast('Choose the card number first.'); }
+      if (needsCard(UI.ticket) && !UI.ticket.table) { UI.afterCard = 'charge'; UI.modal = { type: 'table' }; render(); return toast('Choose the card number first.'); }
       if (!UI.ticket.id) saveTicket(); // gives it a number and sends to kitchen
       UI.modal = { type: 'pay', method: 'Cash', amount: '' };
       render();
@@ -953,7 +960,7 @@
       const u = cardUse(v);
       if (u && u.state === 'unpaid') return loadOrder(u.order.id);
       if (u) { UI.modal = { type: 'receipt', orderId: u.order.id, card: v }; return render(); }
-      UI.ticket = newTicket({ table: v });
+      UI.ticket = newTicket({ table: v, type: settings().diningOptions.find((d) => /dine/i.test(d)) || 'Dine in' });
       UI.screen = 'register'; render();
     },
     'free-card'(v) {
