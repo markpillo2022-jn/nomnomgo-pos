@@ -92,8 +92,8 @@ const path = require('path');
 
   // Card 5 is paid but still preparing; card 3 is unpaid
   await click('[data-a=nav][data-v=tickets]');
-  if (!(await page.$('.table-tile.busy.paid[data-v="5"]'))) throw new Error('card 5 should be preparing');
-  if (!(await page.$('.table-tile.busy[data-v="3"]'))) throw new Error('card 3 should be in use');
+  if (!(await page.textContent('.card-tile.paid[data-v="5"]')).includes('preparing')) throw new Error('card 5 should be preparing');
+  if (!(await page.$('.card-tile.unpaid[data-v="3"]'))) throw new Error('card 3 should be not paid');
   await shot('05c-cards');
 
   // Kitchen
@@ -105,7 +105,7 @@ const path = require('path');
   await click('.kticket [data-a=k-done]');
   await click('.kticket [data-a=k-done]'); // all done: card 5 frees, card 3 stays (unpaid)
   await click('[data-a=nav][data-v=tickets]');
-  if (await page.$('.table-tile.busy[data-v="5"]')) throw new Error('card 5 should be free');
+  if (!(await page.textContent('.card-tile.paid[data-v="5"]')).includes('Paid ✓')) throw new Error('card 5 should be paid and done');
 
   // Settle table 3: GCash ₱200 + Card for the rest
   await click('[data-a=nav][data-v=tickets]');
@@ -186,7 +186,7 @@ const path = require('path');
   await pin('0000');
   await page.waitForSelector('#start-cash');
   await shot('10a-start-shift');
-  if (await page.$('[data-a=nav][data-v=reports]') || await page.$('[data-a=nav][data-v=tickets]') || await page.$('[data-a=nav][data-v=kitchen]') || await page.$('[data-a=nav][data-v=receipts]')) throw new Error('cashier sees other tabs');
+  if (await page.$('[data-a=nav][data-v=reports]') || await page.$('[data-a=nav][data-v=kitchen]') || await page.$('[data-a=nav][data-v=receipts]')) throw new Error('cashier sees other tabs');
   await click('[data-a=open-shift]');
   await page.waitForSelector('#start-cash'); // blank petty cash refused
   await page.fill('#start-cash', '100');
@@ -214,22 +214,18 @@ const path = require('path');
   await click('[data-a=type][data-v="Take out"]');
   await click('[data-a=save-ticket]');
   const savedNo = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('nomnomgo-pos-v1')); return d.orders.filter((o) => o.status === 'open').pop().no; });
-  await click('[data-a=cashier-orders]');
-  if (await page.$('.modal [data-a=open-order]')) throw new Error('cashier should not see an order list');
-  await click('[data-a=find-kind][data-v=order]');
-  for (const d of String(savedNo)) await click(`[data-a=find-key][data-v="${d}"]`);
-  await click('[data-a=find-go]');
+  await click('[data-a=nav][data-v=tickets]');
+  if (/₱/.test(await page.textContent('.page'))) throw new Error('cashier Orders page should show no amounts');
+  await shot('10e-cashier-orders');
+  await click('.card-tile[data-a=open-order]');
   await page.waitForSelector('.line');
   await click('[data-a=ticket-more]');
   await click('[data-a=void-ticket]');
   await click('[data-a=confirm-yes]');
   for (const d of '1234') await click(`[data-a=mpin][data-v="${d}"]`);
-  await click('[data-a=cashier-orders]');
-  await click('[data-a=find-kind][data-v=order]');
-  for (const d of String(savedNo)) await click(`[data-a=find-key][data-v="${d}"]`);
-  await click('[data-a=find-go]');
-  if (!(await page.textContent('.find-msg')).includes('No unpaid order')) throw new Error('order should be voided');
-  await click('.modal [data-a=close-modal]');
+  await click('[data-a=nav][data-v=tickets]');
+  if (await page.$('.card-tile[data-a=open-order]')) throw new Error('order should be voided');
+  await click('[data-a=nav][data-v=register]');
   // Blind close: counted ₱100 short of expected ₱102.50, cashier only sees sales
   await click('[data-a=nav][data-v=shift]');
   await page.fill('#count-cash', '100');

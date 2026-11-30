@@ -285,3 +285,19 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
 .paid-ok .tick { width: 72px; height: 72px; border-radius: 50%; background: var(--ok); color: #fff; font-size: 40px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
 .paid-ok .big-label { font-size: 30px; font-weight: 800; margin-top: 10px; }
 .paid-ok .change { margin-top: 16px; font-size: 26px; background: #fff3bf; border-radius: 12px; padding: 12px; }
+
+/* Orders page: one tile per card */
+.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+.card-tile { border-radius: 14px; padding: 14px 10px; min-height: 96px; text-align: center; background: var(--panel); border: 2px solid var(--line); box-shadow: var(--shadow); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+.card-tile .t { font-size: 30px; font-weight: 800; line-height: 1; }
+.card-tile .s { font-size: 13px; font-weight: 700; color: var(--muted); }
+.card-tile .m { font-size: 12px; color: var(--muted); }
+.card-tile.unpaid { background: var(--brand-soft); border-color: var(--brand); }
+.card-tile.unpaid .s { color: var(--brand); }
+.card-tile.paid { background: #2b8a3e; border-color: #2b8a3e; color: #fff; }
+.card-tile.paid .s, .card-tile.paid .m { color: #e6f7ea; }
+.legend { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); margin-left: 10px; }
+.legend i { width: 14px; height: 14px; border-radius: 4px; border: 2px solid var(--line); background: #fff; }
+.legend i.unpaid { background: var(--brand-soft); border-color: var(--brand); }
+.legend i.paid { background: #2b8a3e; border-color: #2b8a3e; }
+@media (max-width: 760px) { .card-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; } .card-tile { min-height: 80px; padding: 10px 4px; } .card-tile .t { font-size: 24px; } }
