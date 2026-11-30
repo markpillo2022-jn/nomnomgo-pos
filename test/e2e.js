@@ -171,7 +171,17 @@ const path = require('path');
   await pin('0000');
   await page.waitForSelector('.register');
   if (await page.$('[data-a=nav][data-v=reports]')) throw new Error('cashier sees reports');
-  if (await page.$('[data-a=nav][data-v=receipts]')) throw new Error('cashier sees receipts');
+  // Receipts need a manager PIN for cashiers
+  await click('[data-a=nav][data-v=receipts]');
+  await page.waitForSelector('[data-a=mpin]');
+  for (const d of '0000') await click(`[data-a=mpin][data-v="${d}"]`); // cashier PIN: refused
+  if (await page.$('tr[data-a=view-receipt]')) throw new Error('cashier PIN opened receipts');
+  for (const d of '1234') await click(`[data-a=mpin][data-v="${d}"]`);
+  await page.waitForSelector('tr[data-a=view-receipt]');
+  if (await page.$('#receipts-day')) throw new Error('override should be today only');
+  await shot('10b-override');
+  await click('[data-a=end-override]');
+  if (await page.$('tr[data-a=view-receipt]')) throw new Error('receipts should close');
 
   // Cashier cannot charge without a shift; opens one and sees no running totals (blind count)
   await page.fill('#search', 'Cola');

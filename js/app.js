@@ -95,7 +95,8 @@
     const app = $('#app');
     if (!UI.user) { app.innerHTML = loginView(); renderModal(); return; }
     const screens = { register: registerView, tickets: ticketsView, kitchen: kitchenView, receipts: receiptsView, shift: shiftView, reports: reportsView, items: itemsView, settings: settingsView };
-    if (!isMgr() && MANAGER_SCREENS.includes(UI.screen)) UI.screen = 'register';
+    if (UI.override && Date.now() > UI.override.until) UI.override = null;
+    if (!isMgr() && MANAGER_SCREENS.includes(UI.screen) && !(UI.screen === 'receipts' && UI.override)) UI.screen = 'register';
     const view = screens[UI.screen] || registerView;
     const scrollEl = $('.page, .items', app);
     const scroll = scrollEl ? scrollEl.scrollTop : 0;
@@ -115,6 +116,7 @@
       ['kitchen', 'Kitchen', k],
       ['shift', 'Shift'],
     ];
+    if (!isMgr()) nav.push(['receipts', 'Receipts 🔒']);
     if (isMgr()) nav.push(['receipts', 'Receipts'], ['reports', 'Reports'], ['items', 'Items'], ['settings', 'Settings']);
     return `<div class="topbar">
       <div class="logo">NomNom<span>Go</span></div>
@@ -324,10 +326,12 @@
   /* ----- Receipts (history, reprint, refund) ----- */
 
   function receiptsView() {
-    const day = UI.receiptsDay;
+    const ov = !isMgr() && UI.override;
+    const day = ov ? dayKey() : UI.receiptsDay;
     const list = D.orders.filter((o) => o.status !== 'open' && dayKey(o.paidAt || o.createdAt) === day).sort((a, b) => (b.paidAt || 0) - (a.paidAt || 0));
     return `<div class="page">
-      <div class="row"><h2 class="grow">Receipts</h2><label class="f" style="margin:0"><input type="date" id="receipts-day" value="${day}"></label></div>
+      ${ov ? `<div class="card row" style="background:#fff3bf"><div class="grow"><strong>Opened with manager approval (${esc(UI.override.by)}).</strong> Today's receipts only. Closes automatically in 3 minutes.</div><button class="btn" data-a="end-override">Close receipts</button></div>` : ''}
+      <div class="row"><h2 class="grow">Receipts${ov ? ' today' : ''}</h2>${ov ? '' : `<label class="f" style="margin:0"><input type="date" id="receipts-day" value="${day}"></label>`}</div>
       <div class="card">${list.length ? `<table><thead><tr><th>Receipt</th><th>Time</th><th>Type</th><th>Payment</th><th>Status</th><th class="num">Total</th></tr></thead><tbody>
         ${list.map((o) => `<tr data-a="view-receipt" data-v="${o.id}"><td><strong>${orderNo(o)}</strong></td><td>${fmtTime(o.paidAt || o.createdAt)}</td><td>${esc(o.type)}${o.table ? ' · ' + cardLabel(esc(o.table)) : ''}</td>
           <td>${esc((o.payments || []).map((p) => p.method).join(' + '))}</td><td><span class="pill ${o.status}">${o.status}</span></td><td class="num">${money(o.totals ? o.totals.total : totalsOf(o).total)}</td></tr>`).join('')}
@@ -671,7 +675,7 @@
     const root = $('#modal-root');
     const m = UI.modal;
     if (!m) { root.innerHTML = ''; return; }
-    const views = { item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal, shiftClosed: shiftClosedModal };
+    const views = { item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal, shiftClosed: shiftClosedModal, mgrPin: mgrPinModal };
     const body = views[m.type] ? views[m.type](m) : '';
     root.innerHTML = `<div class="backdrop" data-a="backdrop">${body}</div>`;
   }
@@ -862,6 +866,15 @@
       </div>${isMgr() ? '' : '<p class="muted">The manager will check the count against the sales.</p>'}`, '<button class="btn primary" data-a="close-modal">OK</button>');
   }
 
+  function mgrPinModal(m) {
+    const dots = [0, 1, 2, 3].map((i) => `<i class="${i < m.pin.length ? 'on' : ''}"></i>`).join('');
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
+    return `<div class="modal" style="width:min(380px,100%)"><header><h3>Manager approval</h3><button class="btn small ghost" data-a="close-modal">✕</button></header>
+      <div class="body" style="text-align:center"><div class="muted">A manager must enter their PIN to open receipts.</div>
+      <div class="dots ${m.shake ? 'shake' : ''}">${dots}</div>
+      <div class="pad">${keys.map((k) => `<button data-a="mpin" data-v="${k}">${k}</button>`).join('')}</div></div></div>`;
+  }
+
   function confirmModal(m) {
     return `<div class="modal" style="width:min(460px,100%)"><div class="body" style="padding:24px 20px;font-size:18px">${esc(m.text)}</div>
       <footer><button class="btn" data-a="confirm-no">Cancel</button><button class="btn primary" data-a="confirm-yes">Yes</button></footer></div>`;
@@ -896,8 +909,32 @@
       }
       render();
     },
-    logout() { UI.user = null; UI.modal = null; render(); },
-    nav(v) { UI.screen = v; UI.modal = null; render(); },
+    logout() { UI.user = null; UI.modal = null; UI.override = null; render(); },
+    nav(v) {
+      if (UI.override && v !== 'receipts') UI.override = null;
+      if (v === 'receipts' && !isMgr() && !UI.override) { UI.modal = { type: 'mgrPin', pin: '' }; return render(); }
+      UI.screen = v; UI.modal = null; render();
+    },
+    mpin(v) {
+      const m = UI.modal;
+      m.shake = false;
+      if (v === 'C') m.pin = '';
+      else if (v === '⌫') m.pin = m.pin.slice(0, -1);
+      else if (m.pin.length < 4) m.pin += v;
+      if (m.pin.length === 4) {
+        const mgr = D.staff.find((p) => p.pin === m.pin && p.role === 'manager');
+        m.pin = '';
+        if (!mgr) { m.shake = true; audit('Wrong manager PIN for receipts', '', 0); persist(); return render(); }
+        UI.override = { by: mgr.name, until: Date.now() + 3 * 60000 };
+        audit('Manager override: opened receipts', `${mgr.name} approved for ${UI.user.name}`, 0);
+        persist();
+        clearTimeout(UI._ovTimer);
+        UI._ovTimer = setTimeout(() => { if (UI.override) { UI.override = null; UI.modal = null; render(); toast('Receipts closed.'); } }, 3 * 60000);
+        UI.modal = null; UI.screen = 'receipts';
+      }
+      render();
+    },
+    'end-override'() { UI.override = null; UI.screen = 'register'; UI.modal = null; render(); },
     cat(v) { UI.cat = v; UI.search = ''; render(); },
     item(v) { tapItem(v); },
     line(v) { UI.modal = { type: 'line', idx: +v }; render(); },
