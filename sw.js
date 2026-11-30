@@ -1,5 +1,5 @@
 // Offline support: cache the app shell so the POS opens without internet.
-const CACHE = 'nomnomgo-pos-v3';
+const CACHE = 'nomnomgo-pos-v4';
 const FILES = ['./', './index.html', './css/styles.css', './js/app.js', './js/store.js', './js/menu-data.js', './js/calc.js', './js/paynow.js', './js/loyverse.js', './vendor/qrcode.js', './manifest.webmanifest', './icons/icon.svg'];
 
 self.addEventListener('install', (e) => {

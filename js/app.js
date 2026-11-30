@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '30 Nov 2026 · 7';
+  const APP_VERSION = '30 Nov 2026 · 8';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -165,12 +165,14 @@
     const t = UI.ticket;
     const tot = totalsOf(t);
     const s = settings();
+    if (!t.lines.length) UI.cartOpen = false;
+    const count = t.lines.reduce((n, l) => n + l.qty, 0);
     const shiftWarn = !openShift() ? `<div class="muted" style="font-size:13px">No shift open. <button class="btn small ghost" data-a="nav" data-v="shift">Open shift</button></div>` : '';
     return `<div class="register">
       <div class="menu-pane">
-        <div class="row">
-          <div class="cats grow">${D.categories.map((c) => `<button class="cat ${!q && UI.cat === c.id ? 'active' : ''}" style="--c:${esc(c.color)}" data-a="cat" data-v="${c.id}">${esc(c.name)}</button>`).join('')}</div>
-          <input class="search" id="search" placeholder="Search items" value="${esc(UI.search)}" autocomplete="off">
+        <div class="menu-top">
+          <input class="search" id="search" type="search" placeholder="🔍 Search items" value="${esc(UI.search)}" autocomplete="off">
+          <div class="cats">${D.categories.map((c) => `<button class="cat ${!q && UI.cat === c.id ? 'active' : ''}" style="--c:${esc(c.color)}" data-a="cat" data-v="${c.id}">${esc(c.name)}</button>`).join('')}</div>
         </div>
         <div class="items">
           ${items.map((i) => {
@@ -184,8 +186,16 @@
           }).join('') || `<div class="empty">No items${q ? ' match your search' : ' in this category'}.</div>`}
         </div>
       </div>
-      <div class="ticket">
+      <div class="cartbar ${t.lines.length ? '' : 'empty-cart'}">
+        <button class="cart-open" data-a="cart" ${t.lines.length ? '' : 'disabled'}>
+          <span class="count">${count}</span>
+          <span class="lbl">${t.lines.length ? `View order${t.table ? ` · ${cardLabel(esc(t.table))}` : ''}` : 'No items yet'}</span>
+          <span class="sum">${money(t.payments.length ? balanceOf(t) : tot.total)}</span>
+        </button>
+      </div>
+      <div class="ticket ${UI.cartOpen ? 'open' : ''}">
         <div class="ticket-head">
+          <button class="sheet-close" data-a="cart-close">‹ Back to menu</button>
           <div class="row"><strong class="grow">${t.id ? `Ticket ${orderNo(t)}` : 'New ticket'}${t.table ? ` · ${cardLabel(esc(t.table))}` : ''}</strong>
             ${t.customer ? `<span class="muted">${esc(t.customer)}</span>` : ''}
             <button class="btn small ghost" data-a="ticket-more">⋯</button></div>
@@ -984,6 +994,8 @@
     'end-override'() { UI.override = null; UI.screen = 'register'; UI.modal = null; render(); },
     cat(v) { UI.cat = v; UI.search = ''; render(); },
     item(v) { tapItem(v); },
+    cart() { UI.cartOpen = true; render(); },
+    'cart-close'() { UI.cartOpen = false; render(); },
     line(v) { UI.modal = { type: 'line', idx: +v }; render(); },
     type(v) {
       UI.ticket.type = v;
