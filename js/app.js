@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '30 Nov 2026 · 9';
+  const APP_VERSION = '30 Nov 2026 · 10';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);

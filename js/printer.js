@@ -76,13 +76,18 @@
 
   function saved() { try { return JSON.parse(localStorage.getItem(KEY)) || null; } catch (e) { return null; } }
 
+  // Known print channels first; otherwise the first writable channel.
+  const PRINT_CHARS = ['00002af1-0000-1000-8000-00805f9b34fb', '49535343-8841-43f4-a8d4-ecbe34729bb3', 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f', '0000ff02-0000-1000-8000-00805f9b34fb', '0000ffe1-0000-1000-8000-00805f9b34fb', '0000ae01-0000-1000-8000-00805f9b34fb'];
   async function findWritable(server) {
     const services = await server.getPrimaryServices();
+    const writable = [];
     for (const s of services) {
-      for (const c of await s.getCharacteristics()) {
-        if (c.properties.writeWithoutResponse || c.properties.write) return c;
+      for (const c of await s.getCharacteristics().catch(() => [])) {
+        if (c.properties.writeWithoutResponse || c.properties.write) writable.push(c);
       }
     }
+    const known = writable.find((c) => PRINT_CHARS.includes(String(c.uuid).toLowerCase()));
+    if (known || writable[0]) return known || writable[0];
     throw new Error('This Bluetooth device does not accept print jobs. Pick the printer itself in the list.');
   }
 
