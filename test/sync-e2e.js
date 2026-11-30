@@ -71,7 +71,7 @@ const fs = require('fs');
   await login(tab, 'cashier', '0000');
   await tab.fill('#start-cash', '1000'); await tab.click('[data-a=open-shift]');
   await tab.click('.item >> nth=1');
-  await tab.click('[data-a=charge]'); await tab.click('[data-a=set-table][data-v="4"]');
+  await tab.click('[data-a=charge]'); // first card order of the day -> card 1
   await tab.click('[data-a=pay-confirm]'); await tab.click('.modal [data-a=close-modal].btn.primary');
   await phone.waitForSelector('.kcol-new .kticket', { timeout: 5000 });
   // Kitchen accepts, prepares, marks ready -> tablet sees it.
@@ -79,9 +79,9 @@ const fs = require('fs');
   await phone.click('.kcol-waiting [data-a=k-step]');
   await phone.click('.kcol-preparing [data-a=k-step]');
   await tab.click('[data-a=nav][data-v=tickets]');
-  await tab.waitForFunction(() => /Kitchen: Ready/.test(document.querySelector('.card-tile[data-v="4"]').textContent), null, { timeout: 5000 });
+  await tab.waitForFunction(() => /Kitchen: Ready/.test(document.querySelector('.card-tile[data-v="1"]').textContent), null, { timeout: 5000 });
   // Cashier completes -> kitchen board clears.
-  await tab.click('[data-a=table-tile][data-v="4"]'); await tab.click('[data-a=free-card]');
+  await tab.click('[data-a=table-tile][data-v="1"]'); await tab.click('[data-a=free-card]');
   await phone.waitForFunction(() => !document.querySelector('.kticket'), null, { timeout: 5000 });
   if (errors.length) fail('page errors: ' + errors.join(' | '));
   console.log('SYNC E2E passed');

@@ -43,8 +43,6 @@ const path = require('path');
   await click('[data-a=cat][data-v=c_drinks]');
   await item('Milkis original');
   await item('Milkis original');
-  await click('[data-a=pick-table]');
-  await click('[data-a=set-table][data-v="3"]');
   await shot('03-ticket');
   await click('[data-a=save-ticket]');
 
@@ -57,8 +55,7 @@ const path = require('path');
   if (!(await page.$('#m-price'))) throw new Error('should require a price');
   await page.fill('#m-price', '159');
   await click('[data-a=m-add]');
-  await click('[data-a=charge]'); // take out also gets a card now
-  await click('[data-a=set-table][data-v="8"]');
+  await click('[data-a=charge]'); // take out also gets a card: the next one in order (2)
   await page.waitForSelector('.due');
   await shot('04-pay-cash');
   await click('[data-a=pay-quick][data-v="200"]');
@@ -79,12 +76,8 @@ const path = require('path');
   const scTotal = await page.textContent('.grand span:last-child');
   if (scTotal !== '₱92.14') throw new Error('senior total ' + scTotal);
   await shot('05b-senior');
-  // Dine in needs a card: card 3 is taken, so use card 5, then pay exact cash
+  // Dine in gets the next card in order (3), then pay exact cash
   await click('[data-a=charge]');
-  await page.waitForSelector('[data-a=set-table][data-v="3"]');
-  await shot('04a-cards');
-  await click('[data-a=set-table][data-v="3"]'); // in use: refused
-  await click('[data-a=set-table][data-v="5"]');
   await page.waitForSelector('.due');
   await click('[data-a=pay-confirm]');
   await page.waitForSelector('.receipt');
@@ -92,9 +85,9 @@ const path = require('path');
 
   // Card 5 is paid but still preparing; card 3 is unpaid
   await click('[data-a=nav][data-v=tickets]');
-  if (!(await page.textContent('.card-tile.pending[data-v="5"]')).includes('Kitchen: New')) throw new Error('card 5 should show kitchen status New');
-  if (!(await page.$('.card-tile.unpaid[data-v="3"]'))) throw new Error('card 3 should be not paid');
-  if (!(await page.textContent('.card-tile[data-v="8"]')).includes('Take out')) throw new Error('card 8 should be take out');
+  if (!(await page.textContent('.card-tile.pending[data-v="3"]')).includes('Kitchen: New')) throw new Error('card 3 should show kitchen status New');
+  if (!(await page.$('.card-tile.unpaid[data-v="1"]'))) throw new Error('card 1 should be not paid');
+  if (!(await page.textContent('.card-tile[data-v="2"]')).includes('Take out')) throw new Error('card 2 should be take out');
   await shot('05c-cards');
 
   // Kitchen
@@ -111,19 +104,19 @@ const path = require('path');
   if (!(await page.textContent('.kcol-ready .ksteps')).includes('Ready')) throw new Error('ready time should be logged');
   await shot('06b-kitchen-steps');
   await click('[data-a=nav][data-v=tickets]');
-  if (!(await page.$('.card-tile.pending[data-v="5"]'))) throw new Error('kitchen ready should not complete the order');
-  if (!/Kitchen: (Ready|Waiting)/.test(await page.textContent('.card-tile[data-v="5"]'))) throw new Error('cashier should see kitchen status');
-  await click('[data-a=table-tile][data-v="5"]');
+  if (!(await page.$('.card-tile.pending[data-v="3"]'))) throw new Error('kitchen ready should not complete the order');
+  if (!/Kitchen: (Ready|Waiting)/.test(await page.textContent('.card-tile[data-v="3"]'))) throw new Error('cashier should see kitchen status');
+  await click('[data-a=table-tile][data-v="3"]');
   await click('[data-a=free-card]');
-  await click('[data-a=table-tile][data-v="8"]');
+  await click('[data-a=table-tile][data-v="2"]');
   await click('[data-a=free-card]');
-  if (!(await page.$('.card-tile.done.dine[data-v="5"]'))) throw new Error('card 5 should be completed (green)');
-  if (!(await page.$('.card-tile.done.take[data-v="8"]'))) throw new Error('card 8 should be completed (blue)');
+  if (!(await page.$('.card-tile.done.dine[data-v="3"]'))) throw new Error('card 3 should be completed (green)');
+  if (!(await page.$('.card-tile.done.take[data-v="2"]'))) throw new Error('card 2 should be completed (blue)');
   await shot('05d-completed');
 
   // Settle table 3: GCash ₱200 + Card for the rest
   await click('[data-a=nav][data-v=tickets]');
-  await click('[data-a=table-tile][data-v="3"]');
+  await click('[data-a=table-tile][data-v="1"]');
   const total = await page.textContent('.grand span:last-child');
   if (total !== '₱497.00') throw new Error('table 3 total ' + total);
   await click('[data-a=charge]');
@@ -211,7 +204,6 @@ const path = require('path');
   await item('Cola');
   await click('[data-a=type][data-v="Take out"]');
   await click('[data-a=charge]');
-  await click('[data-a=set-table][data-v="11"]');
   await click('[data-a=pay-confirm]'); // exact cash 2.50
   await page.waitForSelector('.paid-ok');
   if ((await page.textContent('.modal')).includes('2.50')) throw new Error('cashier should not see the order total after payment');
@@ -229,19 +221,18 @@ const path = require('path');
   await item('Cola');
   await click('[data-a=type][data-v="Take out"]');
   await click('[data-a=save-ticket]');
-  await click('[data-a=set-table][data-v="12"]');
   const savedNo = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('nomnomgo-pos-v1')); return d.orders.filter((o) => o.status === 'open').pop().no; });
   await click('[data-a=nav][data-v=tickets]');
   if (/₱/.test(await page.textContent('.page'))) throw new Error('cashier Orders page should show no amounts');
   await shot('10e-cashier-orders');
-  await click('.card-tile.unpaid[data-v="12"]');
+  await click('.card-tile.unpaid[data-v="5"]');
   await page.waitForSelector('.line');
   await click('[data-a=ticket-more]');
   await click('[data-a=void-ticket]');
   await click('[data-a=confirm-yes]');
   for (const d of '1234') await click(`[data-a=mpin][data-v="${d}"]`);
   await click('[data-a=nav][data-v=tickets]');
-  if (await page.$('.card-tile.unpaid[data-v="12"]')) throw new Error('order should be voided');
+  if (await page.$('.card-tile.unpaid[data-v="5"]')) throw new Error('order should be voided');
   await click('[data-a=nav][data-v=register]');
   // Blind close: counted ₱100 short of expected ₱102.50, cashier only sees sales
   await click('[data-a=nav][data-v=shift]');

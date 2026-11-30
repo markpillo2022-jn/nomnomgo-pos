@@ -415,3 +415,6 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
 .view-order .lbl { flex: 1; text-align: left; }
 .view-order:disabled { background: #c9c2bb; box-shadow: none; }
 .view-order:disabled .count { color: #7a6f68; }
+
+.card-next { background: var(--bg); border-radius: 10px; padding: 8px 12px; font-size: 15px; }
+.card-next strong { font-size: 18px; }
