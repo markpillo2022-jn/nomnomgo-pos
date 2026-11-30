@@ -1,0 +1,155 @@
+// Live sync between devices (cashier tablet, kitchen phone, owner phone) through Google Firebase (Firestore).
+// Each order, kitchen ticket, shift and log entry is its own cloud document; settings, staff and menu are three more.
+// Every record carries _ts (last change time). The newest copy wins. Firestore keeps working offline and catches up later.
+(function (root) {
+  const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
+  const CFG_KEY = 'nomnomgo-sync';
+  const COLLECTIONS = ['orders', 'kitchen', 'shifts', 'audit'];
+  const META = {
+    settings: (D) => D.settings,
+    staff: (D) => ({ list: D.staff }),
+    menu: (D) => ({ categories: D.categories, groups: D.groups, items: D.items }),
+  };
+  const RECENT_MS = 3 * 864e5; // live-listen to the last 3 days; older history stays on each device
+
+  let db = null, D = null, onRemote = null, base = null;
+  let state = { status: 'off', message: '' };
+  const sent = {}; // "coll/id" -> JSON last written or received (without _ts)
+  const unsub = [];
+
+  const config = () => { try { return JSON.parse(localStorage.getItem(CFG_KEY)) || null; } catch (e) { return null; } };
+  const setConfig = (c) => { if (c) localStorage.setItem(CFG_KEY, JSON.stringify(c)); else localStorage.removeItem(CFG_KEY); };
+  const clean = (o) => JSON.parse(JSON.stringify(o));
+  const keyOf = (o) => { const c = Object.assign({}, o); delete c._ts; return JSON.stringify(c); };
+  const idOf = (coll, r) => r.id || (coll === 'audit' ? 'a_' + r.at + '_' + String(r.action || '').replace(/\W+/g, '') : null);
+  const setState = (status, message) => { state = { status, message: message || '' }; if (onRemote) onRemote({ statusOnly: true }); };
+
+  function loadScript(src) {
+    return new Promise((res, rej) => {
+      if (document.querySelector(`script[src="${src}"]`)) return res();
+      const s = document.createElement('script');
+      s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load Firebase (no internet?)'));
+      document.head.appendChild(s);
+    });
+  }
+
+  // Accepts the firebaseConfig block exactly as Firebase shows it (JS object) or as JSON.
+  function parseConfig(text) {
+    const m = String(text).match(/\{[\s\S]*\}/);
+    if (!m) throw new Error('Paste the firebaseConfig block, including the { } brackets.');
+    const out = {};
+    m[0].replace(/["']?(\w+)["']?\s*:\s*["']([^"']*)["']/g, (_, k, v) => { out[k] = v; return ''; });
+    if (!out.apiKey || !out.projectId) throw new Error('That does not look like a Firebase config (apiKey / projectId missing).');
+    return out;
+  }
+
+  // Merge one cloud record into the local data. Returns true if something changed.
+  function applyRecord(coll, data) {
+    const id = data.id || data._id;
+    const list = D[coll];
+    const i = list.findIndex((r) => idOf(coll, r) === id);
+    const local = i >= 0 ? list[i] : null;
+    if (local && (local._ts || 0) >= (data._ts || 0)) return false;
+    const rec = Object.assign({}, data); delete rec._id;
+    if (i >= 0) list[i] = rec; else list.push(rec);
+    sent[coll + '/' + id] = keyOf(rec);
+    return true;
+  }
+  function applyMeta(name, data) {
+    D.syncMeta = D.syncMeta || {};
+    if ((D.syncMeta[name] || 0) >= (data._ts || 0)) return false;
+    const v = Object.assign({}, data); delete v._ts;
+    if (name === 'settings') D.settings = Object.assign(D.settings, v);
+    if (name === 'staff') D.staff = v.list || D.staff;
+    if (name === 'menu') { D.categories = v.categories || D.categories; D.groups = v.groups || D.groups; D.items = v.items || D.items; }
+    D.syncMeta[name] = data._ts || 0;
+    sent['meta/' + name] = keyOf(clean(META[name](D)));
+    return true;
+  }
+
+  // Write every local change since the last push.
+  function push() {
+    if (!db || state.status === 'off') return;
+    const now = Date.now();
+    D.syncMeta = D.syncMeta || {};
+    for (const coll of COLLECTIONS) {
+      for (const r of D[coll] || []) {
+        const id = idOf(coll, r); if (!id) continue;
+        const k = keyOf(r);
+        if (sent[coll + '/' + id] === k) continue;
+        r._ts = now; sent[coll + '/' + id] = k;
+        base.collection(coll).doc(id).set(Object.assign(clean(r), { _id: id })).catch((e) => setState('error', e.message));
+      }
+    }
+    for (const name of Object.keys(META)) {
+      const v = clean(META[name](D));
+      const k = keyOf(v);
+      if (sent['meta/' + name] === k) continue;
+      sent['meta/' + name] = k; D.syncMeta[name] = now;
+      base.collection('meta').doc(name).set(Object.assign(v, { _ts: now })).catch((e) => setState('error', e.message));
+    }
+  }
+
+  async function start(data, cb) {
+    D = data; onRemote = cb;
+    const c = config();
+    if (!c) return setState('off');
+    try {
+      setState('connecting', 'Connecting…');
+      await loadScript(SDK + 'firebase-app-compat.js');
+      await loadScript(SDK + 'firebase-auth-compat.js');
+      await loadScript(SDK + 'firebase-firestore-compat.js');
+      const fb = root.firebase;
+      const app = fb.apps && fb.apps.length ? fb.app() : fb.initializeApp(c.firebase);
+      await app.auth().signInWithEmailAndPassword(c.email, c.password);
+      db = app.firestore();
+      try { await db.enablePersistence({ synchronizeTabs: true }); } catch (e) { /* already enabled or not supported */ }
+      base = db.collection('shops').doc('main');
+
+      // First pull everything, so a new device takes the shop's menu, staff and settings instead of overwriting them.
+      const since = Date.now() - RECENT_MS;
+      const metaSnap = await base.collection('meta').get();
+      metaSnap.forEach((d) => { if (META[d.id]) applyMeta(d.id, d.data()); });
+      for (const coll of COLLECTIONS) {
+        const snap = await base.collection(coll).where('_ts', '>=', since).get();
+        snap.forEach((d) => applyRecord(coll, d.data()));
+        for (const r of D[coll]) { const id = idOf(coll, r); if (id && r._ts && sent[coll + '/' + id] === undefined) sent[coll + '/' + id] = keyOf(r); }
+      }
+      for (const name of Object.keys(META)) if (D.syncMeta && D.syncMeta[name] && !sent['meta/' + name]) sent['meta/' + name] = keyOf(clean(META[name](D)));
+      cb({ changed: true });
+      setState('on', 'Connected');
+      push(); // anything only this device has
+
+      // Then listen live.
+      unsub.push(base.collection('meta').onSnapshot((snap) => {
+        let ch = false;
+        snap.docChanges().forEach((x) => { if (x.type !== 'removed' && META[x.doc.id]) ch = applyMeta(x.doc.id, x.doc.data()) || ch; });
+        if (ch) cb({ changed: true });
+      }, (e) => setState('error', e.message)));
+      for (const coll of COLLECTIONS) {
+        unsub.push(base.collection(coll).where('_ts', '>=', since).onSnapshot((snap) => {
+            let ch = false;
+          snap.docChanges().forEach((x) => { if (x.type !== 'removed') ch = applyRecord(coll, x.doc.data()) || ch; });
+          if (ch) cb({ changed: true, coll });
+        }, (e) => setState('error', e.message)));
+      }
+    } catch (e) {
+      db = null;
+      setState('error', e.code === 'auth/invalid-credential' || e.code === 'auth/wrong-password' || e.code === 'auth/user-not-found' ? 'Wrong email or password.' : (e.message || String(e)));
+    }
+  }
+
+  function stop() { unsub.splice(0).forEach((f) => { try { f(); } catch (e) { /* ignore */ } }); db = null; setState('off'); }
+
+  // Firestore security rules that only let the shop's own login read or write.
+  const rules = (email) => `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if request.auth != null && request.auth.token.email == "${email || 'YOUR-SHOP-EMAIL'}";
+    }
+  }
+}`;
+
+  root.Sync = { start, stop, push, config, setConfig, parseConfig, rules, state: () => state };
+})(typeof self !== 'undefined' ? self : this);

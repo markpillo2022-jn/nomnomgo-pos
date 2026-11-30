@@ -2,13 +2,16 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 21';
+  const APP_VERSION = '1 Dec 2026 · 22';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const persist = () => { if (!Store.save(D)) toast('Could not save. Storage may be full: export a backup in Settings.'); };
+  const persist = () => {
+    if (!Store.save(D)) toast('Could not save. Storage may be full: export a backup in Settings.');
+    if (self.Sync) Sync.push(D);
+  };
 
   const pad2 = (n) => String(n).padStart(2, '0');
   const dayKey = (d = new Date()) => { d = new Date(d); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
@@ -120,7 +123,7 @@
   // Audit trail the manager sees in Reports: anything that could hide or reduce a sale.
   function audit(action, details, amount, approvedBy) {
     const by = UI.user ? UI.user.name : '';
-    D.audit.push({ at: Date.now(), by, action, details: details || '', amount: amount || 0, approvedBy: approvedBy && approvedBy !== by ? approvedBy : '' });
+    D.audit.push({ id: uid('a_'), at: Date.now(), by, action, details: details || '', amount: amount || 0, approvedBy: approvedBy && approvedBy !== by ? approvedBy : '' });
   }
 
   // Ask a manager to type their PIN before doing something sensitive. Managers themselves skip the prompt.
@@ -885,6 +888,27 @@
 
   /* ----- Settings ----- */
 
+  function syncCard() {
+    const c = Sync.config();
+    const st = Sync.state();
+    const dot = { on: 'var(--ok)', connecting: 'var(--warn)', error: 'var(--bad)', off: '#adb5bd' }[st.status] || '#adb5bd';
+    if (c) {
+      return `<div class="card"><h3 style="margin-top:0">Sync between devices</h3>
+        <p><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${dot};margin-right:6px"></span>
+        <strong>${st.status === 'on' ? 'Connected' : st.status === 'connecting' ? 'Connecting…' : st.status === 'error' ? 'Not connected' : 'Off'}</strong> · ${esc(c.email)} · project ${esc(c.firebase.projectId)}</p>
+        ${st.status === 'error' ? `<p style="color:var(--bad)">${esc(st.message)}</p>` : ''}
+        <p class="muted" style="font-size:13px">Orders, kitchen steps, shifts, the menu, staff and settings are shared live with every device connected to this account (for example the kitchen phone). Works offline and catches up when the internet is back.</p>
+        <div class="row wrap"><button class="btn" data-a="sync-retry">Reconnect</button><button class="btn danger" data-a="sync-off">Disconnect this device</button></div></div>`;
+    }
+    return `<div class="card"><h3 style="margin-top:0">Sync between devices</h3>
+      <p class="muted" style="font-size:13px">Connect the cashier tablet, the kitchen phone and your own phone to the shop's free Firebase account so orders appear on every device. Do this once on each device.</p>
+      <label class="f">Firebase config (paste the whole firebaseConfig block)<textarea id="sync-cfg" rows="5" placeholder="const firebaseConfig = { apiKey: ..., projectId: ... };"></textarea></label>
+      <div class="two"><label class="f">Shop login email<input id="sync-email" type="email" autocomplete="off"></label>
+      <label class="f">Shop login password<input id="sync-pass" type="password" autocomplete="off"></label></div>
+      ${st.status === 'error' ? `<p style="color:var(--bad)">${esc(st.message)}</p>` : ''}
+      <button class="btn primary" data-a="sync-connect">Connect this device</button></div>`;
+  }
+
   function settingsView() {
     const s = settings();
     const fld = (key, label, type = 'text', extra = '') => `<label class="f">${label}<input data-set="${key}" type="${type}" value="${esc(s[key])}" ${extra}></label>`;
@@ -948,6 +972,7 @@
         <table><thead><tr><th>Name</th><th>Role</th><th>PIN</th></tr></thead><tbody>
         ${D.staff.map((p) => `<tr data-a="edit-staff" data-v="${p.id}"><td>${esc(p.name)}</td><td>${p.role === 'manager' ? 'Manager (full access)' : p.role === 'kitchen' ? 'Kitchen' : 'Cashier'}</td><td>••••</td></tr>`).join('')}
         </tbody></table></div>
+      ${syncCard()}
       <div class="card"><h3 style="margin-top:0">Data on this tablet</h3>
         <p class="muted">Everything is stored on this tablet and works without internet. Export a backup regularly (e.g. weekly) and keep it in Google Drive.</p>
         <div class="row wrap"><button class="btn" data-a="backup">Export backup</button>
@@ -1632,6 +1657,19 @@
       if (!confirmed('clear-sales', 'Delete ALL sales, tickets, kitchen orders and shifts on this tablet? Export a backup first. This cannot be undone.', () => A['clear-sales']())) return;
       D.orders = []; D.kitchen = []; D.shifts = []; D.seq = { date: '', n: 0 }; persist(); UI.ticket = newTicket(); render(); toast('Sales history cleared.');
     },
+    'sync-connect'() {
+      let firebase;
+      try { firebase = Sync.parseConfig($('#sync-cfg').value); } catch (e) { return toast(e.message); }
+      const email = $('#sync-email').value.trim(), password = $('#sync-pass').value;
+      if (!email || !password) return toast('Enter the shop login email and password.');
+      Sync.setConfig({ firebase, email, password });
+      Sync.start(D, onSync); UI._keepScroll = true; render();
+    },
+    'sync-retry'() { Sync.stop(); Sync.start(D, onSync); },
+    'sync-off'() {
+      if (!confirmed('sync-off', 'Disconnect this device from sync? Its data stays on it, but it will stop getting new orders.', () => A['sync-off']())) return;
+      Sync.stop(); Sync.setConfig(null); UI._keepScroll = true; render(); toast('Sync turned off on this device.');
+    },
     'factory-reset'() {
       if (!confirmed('reset', 'Reset EVERYTHING (menu, staff, settings and sales) to the starting demo? This cannot be undone.', () => A['factory-reset']())) return;
       localStorage.removeItem(Store.KEY); location.reload();
@@ -1825,6 +1863,14 @@
   });
 
   // Keep screens in sync if the POS is open in two tabs on the same device (e.g. kitchen view in a second window).
+  function onSync(ev) {
+    if (ev && ev.changed) Store.save(D);
+    const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+    if (!UI.user || UI.modal || typing) return;
+    if (ev && ev.statusOnly && UI.screen !== 'settings') return;
+    UI._keepScroll = true; render();
+  }
+  if (self.Sync) Sync.start(D, onSync);
   window.addEventListener('storage', (e) => {
     if (e.key !== Store.KEY || !e.newValue) return;
     const fresh = JSON.parse(e.newValue);

@@ -1,0 +1,90 @@
+// Two devices (separate browser contexts = separate storage) syncing through a simulated Firebase.
+// Run: node test/sync-e2e.js
+const { chromium } = require('playwright');
+const path = require('path');
+const fs = require('fs');
+
+(async () => {
+  const browser = await chromium.launch();
+  const cloud = new Map(); // "coll/id" -> data
+  const pages = [];
+  const errors = [];
+  const mock = fs.readFileSync(path.join(__dirname, 'mock-firebase.js'), 'utf8');
+  const url = 'file://' + path.resolve(__dirname, '../index.html');
+  const CONFIG = 'const firebaseConfig = {\n  apiKey: "AIzaTest",\n  authDomain: "nomnomgo-test.firebaseapp.com",\n  projectId: "nomnomgo-test",\n  appId: "1:1:web:1"\n};';
+
+  async function device(name) {
+    const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 } });
+    await ctx.route('https://www.gstatic.com/firebasejs/**', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: mock }));
+    await ctx.exposeBinding('__fsSet', async (src, coll, id, data) => {
+      cloud.set(coll + '/' + id, data);
+      for (const p of pages) if (!p.isClosed()) await p.evaluate(([c, i, d]) => window.__fsNotify && window.__fsNotify(c, i, d), [coll, id, data]).catch(() => {});
+    });
+    await ctx.exposeBinding('__fsGet', async (src, coll) => [...cloud.entries()].filter(([k]) => k.startsWith(coll + '/') && !k.slice(coll.length + 1).includes('/')).map(([k, data]) => ({ id: k.slice(coll.length + 1), data })));
+    const p = await ctx.newPage();
+    p.on('pageerror', (e) => errors.push(name + ': ' + e.message));
+    pages.push(p);
+    await p.goto(url);
+    return p;
+  }
+  const login = async (p, role, pin) => {
+    await p.click(`[data-a=login-role][data-v=${role}]`);
+    for (const d of pin) await p.click(`[data-a=pin][data-v="${d}"]`);
+  };
+  const connect = async (p, pass) => {
+    await p.click('[data-a=nav][data-v=settings]');
+    await p.fill('#sync-cfg', CONFIG);
+    await p.fill('#sync-email', 'shop@nomnomgo.test');
+    await p.fill('#sync-pass', pass);
+    await p.click('[data-a=sync-connect]');
+  };
+  const fail = (m) => { throw new Error(m); };
+
+  // Tablet: owner renames the shop and adds a cashier, then connects (cloud is empty, so it uploads).
+  const tab = await device('tablet');
+  await login(tab, 'manager', '1234');
+  await tab.click('[data-a=nav][data-v=settings]');
+  await tab.fill('[data-set=businessName]', 'Seoul-full Bites');
+  await tab.dispatchEvent('[data-set=businessName]', 'change');
+  await connect(tab, 'wrong');
+  await tab.waitForSelector('text=Wrong email or password.');
+  await tab.click('[data-a=sync-off]'); await tab.click('[data-a=confirm-yes]');
+  await connect(tab, 'secret');
+  await tab.waitForSelector('text=Connected');
+  await tab.waitForTimeout(300);
+  if (!cloud.has('shops/main/meta/settings') || cloud.get('shops/main/meta/settings').businessName !== 'Seoul-full Bites') fail('tablet should upload its settings: ' + [...cloud.keys()].join(',') + ' ' + (cloud.get('shops/main/meta/settings') || {}).businessName);
+
+  // Kitchen phone: brand-new device. It must download the shop's settings, not overwrite them.
+  const phone = await device('phone');
+  await login(phone, 'manager', '1234');
+  await connect(phone, 'secret');
+  await phone.waitForSelector('text=Connected');
+  await phone.waitForTimeout(200);
+  const name = await phone.inputValue('[data-set=businessName]');
+  if (name !== 'Seoul-full Bites') fail('new device should take the cloud settings, got ' + name);
+  if (cloud.get('shops/main/meta/settings').businessName !== 'Seoul-full Bites') fail('new device overwrote the cloud settings');
+  await phone.click('[data-a=logout]');
+  await login(phone, 'kitchen', '5555');
+  await phone.waitForSelector('.kboard');
+
+  // Cashier on the tablet sells a dine-in order on card 4 -> appears on the phone as NEW.
+  await tab.click('[data-a=logout]');
+  await login(tab, 'cashier', '0000');
+  await tab.fill('#start-cash', '1000'); await tab.click('[data-a=open-shift]');
+  await tab.click('.item >> nth=1');
+  await tab.click('[data-a=charge]'); await tab.click('[data-a=set-table][data-v="4"]');
+  await tab.click('[data-a=pay-confirm]'); await tab.click('.modal [data-a=close-modal].btn.primary');
+  await phone.waitForSelector('.kcol-new .kticket', { timeout: 5000 });
+  // Kitchen accepts, prepares, marks ready -> tablet sees it.
+  await phone.click('.kcol-new [data-a=k-step]');
+  await phone.click('.kcol-waiting [data-a=k-step]');
+  await phone.click('.kcol-preparing [data-a=k-step]');
+  await tab.click('[data-a=nav][data-v=tickets]');
+  await tab.waitForFunction(() => /Kitchen: Ready/.test(document.querySelector('.card-tile[data-v="4"]').textContent), null, { timeout: 5000 });
+  // Cashier completes -> kitchen board clears.
+  await tab.click('[data-a=table-tile][data-v="4"]'); await tab.click('[data-a=free-card]');
+  await phone.waitForFunction(() => !document.querySelector('.kticket'), null, { timeout: 5000 });
+  if (errors.length) fail('page errors: ' + errors.join(' | '));
+  console.log('SYNC E2E passed');
+  await browser.close();
+})().catch((e) => { console.error('SYNC E2E FAILED:', e.message); process.exit(1); });
