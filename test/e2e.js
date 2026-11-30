@@ -134,13 +134,18 @@ const path = require('path');
   if (!(await page.textContent('.modal')).includes('Cash matches')) throw new Error('manager should see cash matches');
   await click('.modal [data-a=close-modal].btn.primary');
 
-  // Refund a receipt through the in-app confirmation
+  // Partial return: 1 of the 2 Milkis on #001 (₱497 paid) -> ₱49 back by GCash
   await click('[data-a=nav][data-v=receipts]');
   await click('tr[data-a=view-receipt]');
   await click('[data-a=refund]');
-  await page.waitForSelector('[data-a=confirm-yes]');
-  await click('[data-a=confirm-yes]');
-  await page.waitForSelector('.pill.refunded');
+  await page.waitForSelector('[data-a=rf-qty]');
+  await click('[data-a=rf-qty][data-v="1"][data-i="1"]');
+  await page.fill('#rf-reason', 'warm drink');
+  await shot('09a-refund');
+  await click('[data-a=rf-confirm]');
+  await page.waitForSelector('.pill.part-refunded');
+  const rtext = await page.textContent('.modal .receipt');
+  if (!rtext.includes('Refunded (GCash)') || !rtext.includes('-₱49.00')) throw new Error('partial refund receipt: ' + rtext);
   await click('.modal [data-a=close-modal].btn.primary');
 
   // Menu editor + Loyverse import (replace menu)
@@ -197,10 +202,27 @@ const path = require('path');
   await click('[data-a=pay-confirm]'); // exact cash 2.50
   await page.waitForSelector('.receipt');
   await click('.modal [data-a=close-modal].btn.primary');
-  // Ring up an item, then clear it without saving: goes to the manager's activity log
+  // Cancelling a rung-up order needs a manager PIN and is logged
   await item('Cola');
   await click('[data-a=clear-ticket]');
   await click('[data-a=confirm-yes]');
+  await page.waitForSelector('[data-a=mpin]');
+  await shot('10c-manager-pin');
+  for (const d of '1234') await click(`[data-a=mpin][data-v="${d}"]`);
+  if ((await page.$$('.line')).length) throw new Error('ticket should be cancelled');
+  // Voiding a saved order needs a manager PIN
+  await item('Cola');
+  await click('[data-a=type][data-v="Take out"]');
+  await click('[data-a=save-ticket]');
+  await click('[data-a=nav][data-v=tickets]');
+  await click('tr[data-a=open-order]');
+  await click('[data-a=ticket-more]');
+  await click('[data-a=void-ticket]');
+  await click('[data-a=confirm-yes]');
+  for (const d of '1234') await click(`[data-a=mpin][data-v="${d}"]`);
+  await click('[data-a=nav][data-v=tickets]');
+  if (await page.$('tr[data-a=open-order]')) throw new Error('order should be voided');
+  await click('[data-a=nav][data-v=register]');
   // Blind close: counted ₱100 short of expected ₱102.50, cashier only sees sales
   await click('[data-a=nav][data-v=shift]');
   await page.fill('#count-cash', '100');
@@ -218,7 +240,8 @@ const path = require('path');
   await click('[data-a=nav][data-v=reports]');
   const rep = await page.textContent('.page');
   if (!rep.includes('Short ₱2.50')) throw new Error('manager should see shortage');
-  if (!rep.includes('Cleared order without saving')) throw new Error('manager should see cleared order');
+  if (!rep.includes('Cancelled order before saving')) throw new Error('manager should see cancelled order');
+  if (!rep.includes('Voided order') || !rep.includes('approved by Owner')) throw new Error('manager should see approved void');
   await shot('12-activity');
   await click('[data-a=logout]');
   await pin('0000');

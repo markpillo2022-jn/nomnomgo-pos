@@ -101,7 +101,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .pill { display: inline-block; padding: 3px 10px; border-radius: 20px; font-size: 12px; font-weight: 700; background: #eee; }
 .pill.open { background: #fff3bf; color: #7a5b00; }
 .pill.paid { background: #d3f9d8; color: #1e6b2e; }
-.pill.refunded { background: #ffe3e3; color: var(--bad); }
+.pill.refunded, .pill.part-refunded { background: #ffe3e3; color: var(--bad); }
 label.f { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 10px; }
 label.f input, label.f select, label.f textarea { padding: 11px 12px; border-radius: 10px; border: 1px solid var(--line); font-size: 16px; color: var(--ink); background: #fff; font-weight: 400; }
 label.chk { display: flex; gap: 10px; align-items: center; padding: 8px 0; font-weight: 600; }

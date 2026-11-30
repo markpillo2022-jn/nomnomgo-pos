@@ -13,7 +13,9 @@ A point-of-sale app for NomNomGo (Korean fried chicken restaurant, Philippines),
 - **Shifts**: starting cash, pay in / pay out, expected vs counted cash at close.
 - **Reports** (manager): net sales, receipts, average ticket, discounts, refunds, GST, service; by payment type, dining option, category, employee, item and hour. CSV export.
 - **Items** (manager): edit items, prices, sizes, categories, modifier groups; mark sold out. **Import from Loyverse** items CSV.
-- **Staff**: 4-digit PIN login. Cashier vs Manager roles; cashier discount cap.
+- **Staff**: 4-digit PIN login. Cashier vs Manager roles.
+- **Cashier controls**: cashiers see no sales history or running totals; blind cash count at shift close; a shift must be open to charge.
+- **Manager approvals (PIN)**: open receipts (today only, 3 min), void an order, remove/reduce items already sent to the kitchen, cancel a rung-up order, discounts over the cashier cap, cash paid out, returns/refunds (whole order or some items). All logged in Reports > Activity to check, with who asked and who approved.
 - **Settings**: business details, GST reg no., GST rate/inclusive, service charge, tables, dining options, PayNow, backup/restore.
 
 Starting PINs: **1234** (Owner, manager) and **0000** (Cashier). Change them in Settings > Staff.

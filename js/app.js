@@ -87,9 +87,26 @@
   const MANAGER_SCREENS = ['receipts', 'reports', 'items', 'settings'];
 
   // Audit trail the manager sees in Reports: anything that could hide or reduce a sale.
-  function audit(action, details, amount) {
-    D.audit.push({ at: Date.now(), by: UI.user ? UI.user.name : '', action, details: details || '', amount: amount || 0 });
+  function audit(action, details, amount, approvedBy) {
+    const by = UI.user ? UI.user.name : '';
+    D.audit.push({ at: Date.now(), by, action, details: details || '', amount: amount || 0, approvedBy: approvedBy && approvedBy !== by ? approvedBy : '' });
   }
+
+  // Ask a manager to type their PIN before doing something sensitive. Managers themselves skip the prompt.
+  // fn receives the approving manager's name.
+  function withManager(reason, fn) {
+    if (isMgr()) return fn(UI.user.name);
+    UI.modal = { type: 'mgrPin', pin: '', reason, fn, prev: UI.modal };
+    render();
+  }
+
+  // Refunds recorded on an order (older full refunds are read as one refund of the whole order).
+  function refundsOf(o) {
+    if (o.refunds) return o.refunds;
+    if (o.status === 'refunded') return [{ at: o.refundedAt, by: o.refundedBy, amount: o.totals.total, method: ((o.payments || [])[0] || {}).method || 'Cash', shiftId: o.refundShiftId, items: o.lines.map((l, idx) => ({ idx, qty: l.qty, name: l.name })) }];
+    return [];
+  }
+  const refundedQty = (o, idx) => refundsOf(o).reduce((s, r) => s + r.items.filter((x) => x.idx === idx).reduce((a, x) => a + x.qty, 0), 0);
 
   function renderNow() {
     const app = $('#app');
@@ -191,7 +208,7 @@
           <div class="r grand"><span>${t.payments.length ? 'Balance' : 'Total'}</span><span>${money(t.payments.length ? balanceOf(t) : tot.total)}</span></div>
         </div>
         <div class="ticket-actions">
-          <button class="btn" data-a="clear-ticket">${t.id ? 'Close' : 'Clear'}</button>
+          <button class="btn" data-a="clear-ticket">${t.id ? 'Close' : t.lines.length ? 'Cancel' : 'Clear'}</button>
           <button class="btn" data-a="save-ticket" ${t.lines.length ? '' : 'disabled'}>Save &amp; send</button>
           <button class="btn primary big charge" data-a="charge" ${t.lines.length ? '' : 'disabled'}>Charge ${money(t.payments.length ? balanceOf(t) : tot.total)}</button>
         </div>
@@ -367,7 +384,7 @@
       <hr>
       ${(o.payments || []).map((p) => `<div class="r"><span>${esc(p.method)}</span><span>${money(p.tendered || p.amount)}</span></div>`).join('')}
       ${change ? `<div class="r"><span>Change</span><span>${money(change)}</span></div>` : ''}
-      ${o.status === 'refunded' ? `<hr><div class="c big">*** REFUNDED ${fmtDateTime(o.refundedAt)} ***</div>` : ''}
+      ${refundsOf(o).map((r) => `<hr><div class="c big">*** REFUND ${fmtDateTime(r.at)} ***</div>${(r.items || []).map((x) => `<div>${x.qty} x ${esc(x.name)}</div>`).join('')}<div class="r"><span>Refunded (${esc(r.method)})</span><span>-${money(r.amount)}</span></div>${r.reason ? `<div>Reason: ${esc(r.reason)}</div>` : ''}`).join('')}
       <hr>
       <div class="c">${esc(s.receiptFooter)}</div>
     </div>`;
@@ -386,10 +403,7 @@
       if (o.shiftId !== sh.id) return;
       (o.payments || []).forEach((p) => { if (p.method === 'Cash') cash += Calc.toCents(p.amount); });
     });
-    D.orders.forEach((o) => {
-      if (o.refundShiftId !== sh.id) return;
-      (o.payments || []).forEach((p) => { if (p.method === 'Cash') cash -= Calc.toCents(p.amount); });
-    });
+    D.orders.forEach((o) => refundsOf(o).forEach((r) => { if (r.shiftId === sh.id && r.method === 'Cash') cash -= Calc.toCents(r.amount); }));
     sh.moves.forEach((m) => { cash += (m.type === 'in' ? 1 : -1) * Calc.toCents(m.amount); });
     return Calc.fromCents(cash);
   }
@@ -462,15 +476,15 @@
   function reportData() {
     const [a, b] = rangeBounds();
     const inR = (t) => t >= a && t < b;
-    const sold = D.orders.filter((o) => (o.status === 'paid' || o.status === 'refunded') && inR(o.paidAt));
-    const refunds = D.orders.filter((o) => o.status === 'refunded' && inR(o.refundedAt));
+    const sold = D.orders.filter((o) => ['paid', 'refunded', 'part-refunded'].includes(o.status) && inR(o.paidAt));
+    const refunds = D.orders.flatMap((o) => refundsOf(o).filter((r) => inR(r.at)).map((r) => Object.assign({ order: o }, r)));
     const sum = (list, f) => list.reduce((s, o) => s + Calc.toCents(f(o)), 0);
     const gross = sum(sold, (o) => o.totals.subtotal);
     const disc = sum(sold, (o) => o.totals.discount);
     const svc = sum(sold, (o) => o.totals.service);
-    const gst = sum(sold, (o) => o.totals.gst) - sum(refunds, (o) => o.totals.gst);
+    const gst = sum(sold, (o) => o.totals.gst) - refunds.reduce((a, r) => a + Math.round(Calc.toCents(r.order.totals.gst) * Calc.toCents(r.amount) / (Calc.toCents(r.order.totals.total) || 1)), 0);
     const collected = sum(sold, (o) => o.totals.total);
-    const refunded = sum(refunds, (o) => o.totals.total);
+    const refunded = refunds.reduce((a, r) => a + Calc.toCents(r.amount), 0);
     const byPay = {}, byItem = {}, byCat = {}, byStaff = {}, byType = {}, byHour = Array(24).fill(0);
     sold.forEach((o) => {
       (o.payments || []).forEach((p) => { byPay[p.method] = (byPay[p.method] || 0) + Calc.toCents(p.amount); });
@@ -485,7 +499,7 @@
         byCat[cat] = (byCat[cat] || 0) + Calc.lineTotalCents(l);
       });
     });
-    refunds.forEach((o) => (o.payments || []).forEach((p) => { byPay[p.method] = (byPay[p.method] || 0) - Calc.toCents(p.amount); }));
+    refunds.forEach((r) => { byPay[r.method] = (byPay[r.method] || 0) - Calc.toCents(r.amount); });
     return { sold, refunds, gross, disc, svc, gst, collected, refunded, net: collected - refunded, byPay, byItem, byCat, byStaff, byType, byHour };
   }
 
@@ -546,9 +560,9 @@
     const [a, b] = rangeBounds();
     const list = D.audit.filter((x) => x.at >= a && x.at < b).reverse();
     return `<div class="card"><h3 style="margin-top:0">Activity to check</h3>
-      <p class="muted" style="margin-top:-6px">Cleared orders, voids, removed items, refunds and discounts. Many cleared orders from one person is a warning sign.</p>
+      <p class="muted" style="margin-top:-6px">Manager approvals, cancelled orders, voids, removed items, refunds, discounts and cash paid out. Many cancelled orders or removed items from one person is a warning sign.</p>
       ${list.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Time</th><th>Staff</th><th>What</th><th>Details</th><th class="num">Amount</th></tr></thead><tbody>
-      ${list.map((x) => `<tr><td>${fmtDateTime(x.at)}</td><td>${esc(x.by)}</td><td><strong>${esc(x.action)}</strong></td><td>${esc(x.details)}</td><td class="num">${money(x.amount)}</td></tr>`).join('')}
+      ${list.map((x) => `<tr><td>${fmtDateTime(x.at)}</td><td>${esc(x.by)}${x.approvedBy ? `<div class="muted" style="font-size:13px">approved by ${esc(x.approvedBy)}</div>` : ''}</td><td><strong>${esc(x.action)}</strong></td><td>${esc(x.details)}</td><td class="num">${money(x.amount)}</td></tr>`).join('')}
     </tbody></table></div>` : '<div class="muted">Nothing in this period.</div>'}</div>`;
   }
 
@@ -675,7 +689,7 @@
     const root = $('#modal-root');
     const m = UI.modal;
     if (!m) { root.innerHTML = ''; return; }
-    const views = { item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal, shiftClosed: shiftClosedModal, mgrPin: mgrPinModal };
+    const views = { item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal, shiftClosed: shiftClosedModal, mgrPin: mgrPinModal, refund: refundModal };
     const body = views[m.type] ? views[m.type](m) : '';
     root.innerHTML = `<div class="backdrop" data-a="backdrop">${body}</div>`;
   }
@@ -719,12 +733,11 @@
   function lineModal(m) {
     const l = UI.ticket.lines[m.idx];
     if (!l) return '';
-    const locked = l.sent && !isMgr();
     return modalShell(esc(l.name), `
-      ${l.sent ? `<p class="muted">Already sent to the kitchen.${locked ? ' Only a manager can reduce or remove it.' : ''}</p>` : ''}
-      <div class="stepper"><button data-a="l-qty" data-v="-1" ${locked ? 'disabled' : ''}>−</button><span class="n">${l.qty}</span><button data-a="l-qty" data-v="1">+</button></div>
+      ${l.sent ? `<p class="muted">Already sent to the kitchen. Reducing or removing it needs a manager.</p>` : ''}
+      <div class="stepper"><button data-a="l-qty" data-v="-1">−</button><span class="n">${l.qty}</span><button data-a="l-qty" data-v="1">+</button></div>
       <label class="f" style="margin-top:12px">Note for kitchen<input id="l-note" value="${esc(l.note)}" ${l.sent ? 'disabled' : ''}></label>`,
-      `<button class="btn danger" data-a="l-remove" ${locked ? 'disabled' : ''}>Remove</button><span class="grow"></span><button class="btn primary" data-a="l-done">Done</button>`);
+      `<button class="btn danger" data-a="l-remove">Remove</button><span class="grow"></span><button class="btn primary" data-a="l-done">Done</button>`);
   }
 
   function tableModal() {
@@ -748,8 +761,8 @@
         <div class="two"><label class="f">SC / PWD ID no.<input id="tm-sc-id" value="${esc(d.idNo || '')}"></label><label class="f">Name<input id="tm-sc-name" value="${esc(d.name || '')}"></label></div>` : `
       <div class="row" style="margin-top:8px"><input id="tm-disc" type="number" inputmode="decimal" step="0.01" value="${d.value || ''}" style="padding:11px;border-radius:10px;border:1px solid var(--line);width:140px"></div>
       <div class="row wrap" style="margin-top:8px">${[5, 10, 15, 20].map((p) => `<button class="btn small ghost" data-a="tm-quick" data-v="${p}">${p}%</button>`).join('')}</div>
-      ${!isMgr() ? `<p class="muted">Cashiers can give up to ${settings().maxCashierDiscount}% off.</p>` : ''}`}
-      ${t.id && isMgr() && !t.payments.length ? `<hr style="margin:16px 0;border:0;border-top:1px solid var(--line)"><button class="btn danger" data-a="void-ticket">Void this ticket</button>` : ''}`,
+      ${!isMgr() ? `<p class="muted">Up to ${settings().maxCashierDiscount}% off without a manager. More (or free items) needs a manager's PIN.</p>` : ''}`}
+      ${t.id && !t.payments.length ? `<hr style="margin:16px 0;border:0;border-top:1px solid var(--line)"><button class="btn danger" data-a="void-ticket">Void this order (customer cancelled)</button>` : ''}`,
       `<button class="btn primary" data-a="tm-save">Apply</button>`);
   }
 
@@ -799,7 +812,7 @@
     const change = (o.payments || []).reduce((a, p) => a + (p.change || 0), 0);
     return modalShell(m.justPaid ? `Paid ✓${change ? ` · Change ${money(change)}` : ''}` : `Receipt ${orderNo(o)}`,
       `<div style="background:#eee;padding:12px;border-radius:12px">${receiptHTML(o)}</div>`,
-      `${!m.justPaid && isMgr() && o.status === 'paid' ? '<button class="btn danger" data-a="refund" data-v="' + o.id + '">Refund</button>' : ''}<span class="grow"></span>
+      `${!m.justPaid && (isMgr() || UI.override) && (o.status === 'paid' || o.status === 'part-refunded') ? '<button class="btn danger" data-a="refund" data-v="' + o.id + '">Return / refund</button>' : ''}<span class="grow"></span>
        ${m.card ? `<button class="btn" data-a="free-card" data-v="${o.id}">Served, free card ${esc(m.card)}</button>` : ''}
        <button class="btn" data-a="print-receipt" data-v="${o.id}">Print receipt</button>
        <button class="btn primary" data-a="close-modal">${m.justPaid ? 'New sale' : 'Close'}</button>`);
@@ -870,9 +883,40 @@
     const dots = [0, 1, 2, 3].map((i) => `<i class="${i < m.pin.length ? 'on' : ''}"></i>`).join('');
     const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
     return `<div class="modal" style="width:min(380px,100%)"><header><h3>Manager approval</h3><button class="btn small ghost" data-a="close-modal">✕</button></header>
-      <div class="body" style="text-align:center"><div class="muted">A manager must enter their PIN to open receipts.</div>
+      <div class="body" style="text-align:center"><div><strong>${esc(m.reason || 'Open receipts')}</strong></div><div class="muted">A manager must enter their PIN.</div>
       <div class="dots ${m.shake ? 'shake' : ''}">${dots}</div>
       <div class="pad">${keys.map((k) => `<button data-a="mpin" data-v="${k}">${k}</button>`).join('')}</div></div></div>`;
+  }
+
+  // Money back for the chosen items: their share of what the customer actually paid (after discounts).
+  function refundAmount(o, sel) {
+    const tot = o.totals || totalsOf(o);
+    const subC = Calc.toCents(tot.subtotal) || 1;
+    let selC = 0;
+    Object.entries(sel).forEach(([idx, q]) => { const l = o.lines[+idx]; if (l && q > 0) selC += Calc.lineUnitCents(l) * q; });
+    if (!selC) return 0;
+    const prev = refundsOf(o).reduce((a, r) => a + Calc.toCents(r.amount), 0);
+    const allAfter = o.lines.every((l, idx) => refundedQty(o, idx) + (sel[idx] || 0) >= l.qty);
+    if (allAfter) return Calc.fromCents(Calc.toCents(tot.total) - prev);
+    return Calc.fromCents(Math.round(Calc.toCents(tot.total) * selC / subC));
+  }
+
+  function refundModal(m) {
+    const o = D.orders.find((x) => x.id === m.orderId);
+    if (!o) return '';
+    const amount = refundAmount(o, m.sel);
+    return modalShell(`Return / refund ${orderNo(o)}`, `
+      <p class="muted" style="margin-top:0">Choose what the customer is returning.</p>
+      <table><tbody>${o.lines.map((l, idx) => {
+        const left = l.qty - refundedQty(o, idx);
+        return `<tr><td>${esc(l.name)}${l.variant && l.variant !== 'Regular' ? ` (${esc(l.variant)})` : ''}<div class="muted" style="font-size:13px">${l.qty} bought${left < l.qty ? `, ${l.qty - left} already returned` : ''}</div></td>
+          <td class="right" style="white-space:nowrap">${left ? `<div class="stepper" style="justify-content:flex-end"><button data-a="rf-qty" data-v="-1" data-i="${idx}" style="width:44px;height:44px">−</button><span class="n" style="font-size:20px">${m.sel[idx] || 0}</span><button data-a="rf-qty" data-v="1" data-i="${idx}" style="width:44px;height:44px">+</button></div>` : '<span class="muted">Returned</span>'}</td></tr>`;
+      }).join('')}</tbody></table>
+      <button class="btn small ghost" style="margin-top:8px" data-a="rf-all">Return everything</button>
+      <h4>Give the money back by</h4>
+      <div class="methods">${settings().paymentMethods.map((x) => `<button class="${m.method === x ? 'on' : ''}" data-a="rf-method" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <label class="f" style="margin-top:12px">Reason<input id="rf-reason" value="${esc(m.reason || '')}" placeholder="e.g. customer cancelled, wrong item, spoiled drink"></label>`,
+      `<span class="grow muted">${amount ? 'Needs a manager PIN' : ''}</span><button class="btn danger big" data-a="rf-confirm" ${amount ? '' : 'disabled'}>Refund ${money(amount)}</button>`);
   }
 
   function confirmModal(m) {
@@ -924,9 +968,10 @@
       if (m.pin.length === 4) {
         const mgr = D.staff.find((p) => p.pin === m.pin && p.role === 'manager');
         m.pin = '';
-        if (!mgr) { m.shake = true; audit('Wrong manager PIN for receipts', '', 0); persist(); return render(); }
+        if (!mgr) { m.shake = true; audit('Wrong manager PIN', m.reason || 'Open receipts', 0); persist(); return render(); }
+        if (m.fn) { UI.modal = m.prev || null; m.fn(mgr.name); persist(); return render(); }
         UI.override = { by: mgr.name, until: Date.now() + 3 * 60000 };
-        audit('Manager override: opened receipts', `${mgr.name} approved for ${UI.user.name}`, 0);
+        audit('Opened receipts', 'Manager override', 0, mgr.name);
         persist();
         clearTimeout(UI._ovTimer);
         UI._ovTimer = setTimeout(() => { if (UI.override) { UI.override = null; UI.modal = null; render(); toast('Receipts closed.'); } }, 3 * 60000);
@@ -975,7 +1020,17 @@
       if (!isMgr() && val > 0) {
         const sub = totalsOf(Object.assign({}, t, { discount: null })).subtotal;
         const pct = kind === 'percent' ? val : (val / (sub || 1)) * 100;
-        if (pct > (+settings().maxCashierDiscount || 0) + 1e-9) return toast(`Discounts over ${settings().maxCashierDiscount}% need a manager.`);
+        if (pct > (+settings().maxCashierDiscount || 0) + 1e-9) {
+          const customer = $('#tm-customer').value.trim();
+          return withManager(`Discount over ${settings().maxCashierDiscount}%`, (by) => {
+            t.discount = { kind, value: val, approvedBy: by };
+            t.customer = customer;
+            audit('Approved discount over cashier limit', `${kind === 'percent' ? val + '%' : money(val)} off ${lineSummary(t.lines)}`, totalsOf(t).discount, by);
+            UI.modal = null;
+            if (t.id) saveTicket({ noKitchen: true });
+            render();
+          });
+        }
       }
       t.discount = val > 0 ? { kind, value: val } : null;
       t.customer = $('#tm-customer').value.trim();
@@ -984,17 +1039,24 @@
       render();
     },
     'void-ticket'() {
-      if (!confirmed('void', 'Void this ticket? It will be removed from open tickets.', () => A['void-ticket']())) return;
-      const o = D.orders.find((x) => x.id === UI.ticket.id);
-      if (o) { o.status = 'void'; o.voidedBy = UI.user.name; o.voidedAt = Date.now(); audit('Voided order', `${orderNo(o)}: ${lineSummary(o.lines)}`, totalsOf(o).total); }
-      D.kitchen.forEach((k) => { if (k.orderId === UI.ticket.id) k.status = 'done'; });
-      persist(); UI.ticket = newTicket(); UI.modal = null; render(); toast('Ticket voided.');
+      if (!confirmed('void', 'Void this order? It will be cancelled and removed from the kitchen screen.', () => A['void-ticket']())) return;
+      withManager('Void order', (by) => {
+        const o = D.orders.find((x) => x.id === UI.ticket.id);
+        if (o) { o.status = 'void'; o.voidedBy = UI.user.name; o.voidApprovedBy = by; o.voidedAt = Date.now(); audit('Voided order', `${orderNo(o)}: ${lineSummary(o.lines)}`, totalsOf(o).total, by); }
+        D.kitchen.forEach((k) => { if (k.orderId === UI.ticket.id) k.status = 'done'; });
+        persist(); UI.ticket = newTicket(); UI.modal = null; render(); toast('Order voided.');
+      });
     },
     'clear-ticket'() {
       UI.afterCard = null;
       const t = UI.ticket;
-      if (!t.id && t.lines.length && !confirmed('clear', 'Clear this ticket? Items not saved will be lost.', () => A['clear-ticket']())) return;
-      if (!t.id && t.lines.length) { audit('Cleared order without saving', lineSummary(t.lines), totalsOf(t).total); persist(); }
+      if (!t.id && t.lines.length && !confirmed('clear', 'Cancel this order? A manager must approve.', () => A['clear-ticket']())) return;
+      if (!t.id && t.lines.length) {
+        return withManager('Cancel order that was rung up', (by) => {
+          audit('Cancelled order before saving', lineSummary(t.lines), totalsOf(t).total, by);
+          persist(); UI.ticket = newTicket(); render();
+        });
+      }
       if (t.id && t.lines.some((l) => !l.sent)) { saveTicket(); toast(`Saved ${orderNo(t)} and sent new items to the kitchen.`); }
       UI.ticket = newTicket(); render();
     },
@@ -1034,10 +1096,38 @@
     'print-receipt'(v) { const o = D.orders.find((x) => x.id === v); if (o) printReceipt(o); },
     refund(v) {
       const o = D.orders.find((x) => x.id === v);
-      if (!o || !confirmed('refund', `Refund ${orderNo(o)} for ${money(o.totals.total)}? Give the money back the same way it was paid.`, () => A.refund(v))) return;
-      o.status = 'refunded'; o.refundedAt = Date.now(); o.refundedBy = UI.user.name; o.refundShiftId = openShift() ? openShift().id : null;
-      audit('Refund', `${orderNo(o)}: ${lineSummary(o.lines)}`, o.totals.total);
-      persist(); render(); toast('Refunded.');
+      if (!o) return;
+      UI.modal = { type: 'refund', orderId: v, sel: {}, method: ((o.payments || [])[0] || {}).method || 'Cash', prev: UI.modal };
+      render();
+    },
+    'rf-qty'(v, el) {
+      const m = UI.modal; m.reason = ($('#rf-reason') || {}).value || m.reason || ''; const o = D.orders.find((x) => x.id === m.orderId);
+      const idx = +el.dataset.i; const max = o.lines[idx].qty - refundedQty(o, idx);
+      m.sel[idx] = Math.max(0, Math.min(max, (m.sel[idx] || 0) + +v)); render();
+    },
+    'rf-all'() {
+      const m = UI.modal; m.reason = ($('#rf-reason') || {}).value || m.reason || ''; const o = D.orders.find((x) => x.id === m.orderId);
+      o.lines.forEach((l, idx) => { m.sel[idx] = l.qty - refundedQty(o, idx); }); render();
+    },
+    'rf-method'(v) { UI.modal.reason = ($('#rf-reason') || {}).value || UI.modal.reason || ''; UI.modal.method = v; render(); },
+    'rf-confirm'() {
+      const m = UI.modal; const o = D.orders.find((x) => x.id === m.orderId);
+      const reason = ($('#rf-reason') || {}).value || '';
+      const amount = refundAmount(o, m.sel);
+      if (!(amount > 0)) return toast('Choose what is being returned.');
+      if (!reason.trim()) return toast('Write the reason for the return.');
+      withManager(`Refund ${money(amount)} for ${orderNo(o)}`, (by) => {
+        const items = Object.entries(m.sel).filter(([, q]) => q > 0).map(([idx, qty]) => ({ idx: +idx, qty, name: o.lines[+idx].name }));
+        o.refunds = refundsOf(o).slice();
+        o.refunds.push({ at: Date.now(), by: UI.user.name, approvedBy: by, items, amount, method: m.method, reason: reason.trim(), shiftId: openShift() ? openShift().id : null });
+        const full = o.lines.every((l, idx) => refundedQty(o, idx) >= l.qty);
+        o.status = full ? 'refunded' : 'part-refunded';
+        o.refundedAt = Date.now();
+        audit(full ? 'Refund (whole order)' : 'Refund (some items)', `${orderNo(o)}: ${items.map((x) => x.qty + 'x ' + x.name).join(', ')} · ${m.method} · ${reason.trim()}`, amount, by);
+        persist();
+        UI.modal = { type: 'receipt', orderId: o.id };
+        render(); toast(`Refunded ${money(amount)} by ${m.method}.`);
+      });
     },
     'view-receipt'(v) { UI.modal = { type: 'receipt', orderId: v }; render(); },
     'open-order'(v) { loadOrder(v); },
@@ -1062,10 +1152,16 @@
     },
     'cash-move'(v) {
       const amt = parseFloat($('#move-amt').value);
+      const note = $('#move-note').value.trim();
       if (!(amt > 0)) return toast('Enter an amount.');
-      openShift().moves.push({ type: v, amount: amt, note: $('#move-note').value.trim(), at: Date.now(), by: UI.user.name });
-      audit(v === 'in' ? 'Cash paid in' : 'Cash paid out', $('#move-note').value.trim() || '(no reason given)', amt);
-      persist(); render();
+      if (v === 'out' && !note) return toast('Write what the cash is for.');
+      const go = (by) => {
+        openShift().moves.push({ type: v, amount: amt, note, at: Date.now(), by: UI.user.name, approvedBy: by || '' });
+        audit(v === 'in' ? 'Cash paid in' : 'Cash paid out', note || '(no reason given)', amt, by);
+        persist(); render();
+      };
+      if (v === 'out') return withManager(`Pay out ${money(amt)} from the drawer`, go);
+      go();
     },
     'close-shift'() {
       const inp = $('#count-cash').value;
@@ -1163,7 +1259,7 @@
       if (!confirmed('reset', 'Reset EVERYTHING (menu, staff, settings and sales) to the starting demo? This cannot be undone.', () => A['factory-reset']())) return;
       localStorage.removeItem(Store.KEY); location.reload();
     },
-    'close-modal'() { UI.modal = null; render(); },
+    'close-modal'() { UI.modal = UI.modal && UI.modal.type === 'mgrPin' && UI.modal.prev ? UI.modal.prev : null; render(); },
     'qr-remove'(v) { delete D.settings.qrImages[v]; persist(); UI._keepScroll = true; render(); },
     'confirm-yes'() { const m = UI.modal; UI.modal = m.prev; UI._confirmed = m.key; m.rerun(); UI._confirmed = null; },
     'confirm-no'() { UI.modal = UI.modal.prev; render(); },
@@ -1193,18 +1289,46 @@
       addLine(item, variant, selectedMods(m), m.qty, note);
     },
     'l-qty'(v) {
-      const l = UI.ticket.lines[UI.modal.idx];
-      if (!l.sent) l.note = $('#l-note').value.trim();
-      const before = l.qty;
-      l.qty = Math.max(1, l.qty + +v);
-      if (l.sent && l.qty < before) audit('Reduced qty of item already sent to kitchen', `${orderNo(UI.ticket)}: ${l.name} ${before} → ${l.qty}`, Calc.fromCents(Calc.lineUnitCents(l)));
-      render();
+      const idx = UI.modal.idx;
+      const t = UI.ticket;
+      const l = t.lines[idx];
+      if (!l.sent) {
+        l.note = $('#l-note').value.trim();
+        l.qty = Math.max(1, l.qty + +v);
+        return render();
+      }
+      if (+v > 0) {
+        // Extra portion of something already sent: add it as a new line so the kitchen gets it.
+        const extra = t.lines.find((x) => !x.sent && x.itemId === l.itemId && x.variant === l.variant && x.unitPrice === l.unitPrice && JSON.stringify(x.mods) === JSON.stringify(l.mods) && !x.note);
+        if (extra) extra.qty += 1; else t.lines.push(Object.assign({}, l, { qty: 1, sent: false, note: '', mods: l.mods.slice() }));
+        UI.modal = null; render();
+        return toast(`Added 1 more ${l.name}. Save to send it to the kitchen.`);
+      }
+      if (l.qty <= 1) return A['l-remove']();
+      withManager(`Reduce ${l.name} (already sent to kitchen)`, (by) => {
+        l.qty -= 1;
+        audit('Reduced item already sent to kitchen', `${orderNo(t)}: ${l.name} ${l.qty + 1} → ${l.qty}`, Calc.fromCents(Calc.lineUnitCents(l)), by);
+        if (t.id) saveTicket({ noKitchen: true });
+        UI.modal = { type: 'line', idx }; render();
+      });
     },
     'l-remove'() {
-      const l = UI.ticket.lines[UI.modal.idx];
-      UI.ticket.lines.splice(UI.modal.idx, 1); UI.modal = null;
-      if (l.sent && UI.ticket.id) { audit('Removed item already sent to kitchen', `${orderNo(UI.ticket)}: ${lineSummary([l])}`, Calc.fromCents(Calc.lineTotalCents(l))); saveTicket({ noKitchen: true }); toast('Removed. Tell the kitchen if they already started it.'); }
-      render();
+      const idx = UI.modal.idx;
+      const t = UI.ticket;
+      const l = t.lines[idx];
+      const remove = (by) => {
+        t.lines.splice(idx, 1); UI.modal = null;
+        if (l.sent) {
+          audit('Removed item already sent to kitchen', `${t.id ? orderNo(t) + ': ' : ''}${lineSummary([l])}`, Calc.fromCents(Calc.lineTotalCents(l)), by);
+          if (t.id) saveTicket({ noKitchen: true });
+          toast('Removed. Tell the kitchen if they already started it.');
+        } else {
+          audit('Removed item before saving', lineSummary([l]), Calc.fromCents(Calc.lineTotalCents(l)));
+        }
+        persist(); render();
+      };
+      if (l.sent) return withManager(`Remove ${l.name} (already sent to kitchen)`, remove);
+      remove();
     },
     'l-done'() {
       const l = UI.ticket.lines[UI.modal.idx];
