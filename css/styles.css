@@ -110,9 +110,10 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
 .three { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
 
 /* Tables (open tickets) */
-.tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
 .table-tile { background: var(--panel); border-radius: var(--radius); padding: 16px; min-height: 110px; text-align: left; box-shadow: var(--shadow); border: 2px solid transparent; }
 .table-tile.busy { border-color: var(--brand); background: var(--brand-soft); }
+.table-tile.busy.paid { border-color: var(--ok); background: #ebfbee; }
 .table-tile .t { font-size: 22px; font-weight: 800; }
 
 /* Kitchen */

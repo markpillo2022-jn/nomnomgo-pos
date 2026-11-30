@@ -54,6 +54,10 @@ const path = require('path');
   await page.fill('#m-price', '159');
   await click('[data-a=m-add]');
   await click('[data-a=charge]');
+  await page.waitForSelector('[data-a=set-table][data-v="3"]');
+  await shot('04a-cards');
+  await click('[data-a=set-table][data-v="3"]'); // in use: refused
+  await click('[data-a=set-table][data-v="5"]');
   await page.waitForSelector('.due');
   await shot('04-pay-cash');
   await click('[data-a=pay-quick][data-v="200"]');
@@ -77,12 +81,21 @@ const path = require('path');
   await click('[data-a=clear-ticket]');
   await click('[data-a=confirm-yes]');
 
+  // Card 5 is paid but still preparing; card 3 is unpaid
+  await click('[data-a=nav][data-v=tickets]');
+  if (!(await page.$('.table-tile.busy.paid[data-v="5"]'))) throw new Error('card 5 should be preparing');
+  if (!(await page.$('.table-tile.busy[data-v="3"]'))) throw new Error('card 3 should be in use');
+  await shot('05c-cards');
+
   // Kitchen
   await click('[data-a=nav][data-v=kitchen]');
   const kt = await page.$$('.kticket');
   if (kt.length !== 2) throw new Error('kitchen tickets ' + kt.length);
   await shot('06-kitchen');
   await click('.kticket [data-a=k-done]');
+  await click('.kticket [data-a=k-done]'); // both done: card 5 frees, card 3 stays (unpaid)
+  await click('[data-a=nav][data-v=tickets]');
+  if (await page.$('.table-tile.busy[data-v="5"]')) throw new Error('card 5 should be free');
 
   // Settle table 3: GCash ₱200 + Card for the rest
   await click('[data-a=nav][data-v=tickets]');

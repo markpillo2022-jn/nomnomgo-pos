@@ -45,6 +45,16 @@
   const groupById = (id) => D.groups.find((g) => g.id === id);
   const itemById = (id) => D.items.find((i) => i.id === id);
 
+  // Each order gets a numbered card (1-30) that the customer holds until the food is served.
+  // A card is in use while its order is unpaid, or paid but still on the kitchen screen.
+  function cardUse(card, exceptId) {
+    if (!card) return null;
+    const o = D.orders.find((x) => x.table === card && x.id !== exceptId && (x.status === 'open' ||
+      (x.status === 'paid' && D.kitchen.some((k) => k.orderId === x.id && k.status !== 'done'))));
+    return o ? { order: o, state: o.status === 'open' ? 'unpaid' : 'preparing' } : null;
+  }
+  const cardLabel = (c) => `Card ${c}`;
+
   function nextOrderNo() {
     const t = dayKey();
     if (D.seq.date !== t) D.seq = { date: t, n: 0 };
@@ -91,7 +101,7 @@
     const k = D.kitchen.filter((t) => t.status !== 'done').length;
     const nav = [
       ['register', 'Sale'],
-      ['tickets', 'Open tickets', open],
+      ['tickets', 'Cards', open],
       ['kitchen', 'Kitchen', k],
       ['receipts', 'Receipts'],
       ['shift', 'Shift'],
@@ -146,11 +156,11 @@
       </div>
       <div class="ticket">
         <div class="ticket-head">
-          <div class="row"><strong class="grow">${t.id ? `Ticket ${orderNo(t)}` : 'New ticket'}${t.table ? ` · Table ${esc(t.table)}` : ''}</strong>
+          <div class="row"><strong class="grow">${t.id ? `Ticket ${orderNo(t)}` : 'New ticket'}${t.table ? ` · ${cardLabel(esc(t.table))}` : ''}</strong>
             ${t.customer ? `<span class="muted">${esc(t.customer)}</span>` : ''}
             <button class="btn small ghost" data-a="ticket-more">⋯</button></div>
           <div class="seg">${s.diningOptions.map((o) => `<button class="${t.type === o ? 'on' : ''}" data-a="type" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>
-          ${/dine/i.test(t.type) ? `<button class="btn small ghost" data-a="pick-table">${t.table ? `Table ${esc(t.table)} (change)` : 'Choose table'}</button>` : ''}
+          <button class="btn small ${t.table ? 'ghost' : 'primary'}" data-a="pick-table">${t.table ? `${cardLabel(esc(t.table))} (change)` : 'Choose card no.'}</button>
           ${shiftWarn}
         </div>
         <div class="lines">
@@ -251,29 +261,27 @@
     render();
   }
 
-  /* ----- Open tickets / tables ----- */
+  /* ----- Cards (order cards 1-30) ----- */
 
   function ticketsView() {
-    const n = +settings().tables || 0;
-    const open = openOrders();
-    const byTable = {};
-    open.forEach((o) => { if (o.table) byTable[o.table] = o; });
-    const others = open.filter((o) => !o.table);
+    const n = +settings().cards || 0;
     const tiles = Array.from({ length: n }, (_, i) => {
-      const tn = String(i + 1);
-      const o = byTable[tn];
-      return `<button class="table-tile ${o ? 'busy' : ''}" data-a="table-tile" data-v="${tn}">
-        <div class="t">T${tn}</div>
-        ${o ? `<div><strong>${money(totalsOf(o).total)}</strong></div><div class="muted">${orderNo(o)} · ${fmtTime(o.createdAt)} · ${o.lines.reduce((s, l) => s + l.qty, 0)} items</div>` : '<div class="muted">Free</div>'}
+      const c = String(i + 1);
+      const u = cardUse(c);
+      const o = u && u.order;
+      return `<button class="table-tile ${u ? 'busy' : ''} ${u && u.state === 'preparing' ? 'paid' : ''}" data-a="table-tile" data-v="${c}">
+        <div class="t">${c}</div>
+        ${o ? `<div><strong>${money(totalsOf(o).total)}</strong> · ${u.state === 'unpaid' ? 'Not paid' : 'Paid, preparing'}</div><div class="muted">${orderNo(o)} · ${esc(o.type)} · ${fmtTime(o.createdAt)} · ${o.lines.reduce((s, l) => s + l.qty, 0)} items</div>` : '<div class="muted">Free</div>'}
       </button>`;
     }).join('');
+    const noCard = openOrders().filter((o) => !o.table);
     return `<div class="page">
-      <h2>Tables</h2>
-      <div class="tables">${tiles || '<div class="muted">Set the number of tables in Settings.</div>'}</div>
-      <h2 style="margin-top:24px">Takeaway &amp; delivery tickets</h2>
-      ${others.length ? `<div class="card"><table><thead><tr><th>Ticket</th><th>Type</th><th>Customer</th><th>Time</th><th>By</th><th class="num">Total</th></tr></thead><tbody>
-        ${others.map((o) => `<tr data-a="open-order" data-v="${o.id}"><td><strong>${orderNo(o)}</strong></td><td>${esc(o.type)}</td><td>${esc(o.customer || '')}</td><td>${fmtTime(o.createdAt)}</td><td>${esc(o.staffName)}</td><td class="num">${money(totalsOf(o).total)}</td></tr>`).join('')}
-      </tbody></table></div>` : '<div class="muted">No open takeaway or delivery tickets.</div>'}
+      <h2>Cards</h2>
+      <p class="muted" style="margin-top:-6px">Tap a card to see or add to its order. A card frees up when the kitchen taps Done.</p>
+      <div class="tables">${tiles || '<div class="muted">Set the number of cards in Settings.</div>'}</div>
+      ${noCard.length ? `<h2 style="margin-top:24px">Open orders without a card</h2><div class="card"><table><thead><tr><th>Order</th><th>Type</th><th>Customer</th><th>Time</th><th class="num">Total</th></tr></thead><tbody>
+        ${noCard.map((o) => `<tr data-a="open-order" data-v="${o.id}"><td><strong>${orderNo(o)}</strong></td><td>${esc(o.type)}</td><td>${esc(o.customer || '')}</td><td>${fmtTime(o.createdAt)}</td><td class="num">${money(totalsOf(o).total)}</td></tr>`).join('')}
+      </tbody></table></div>` : ''}
     </div>`;
   }
 
@@ -289,7 +297,7 @@
         const mins = Math.floor((now - t.createdAt) / 60000);
         const cls = mins >= 15 ? 'late' : mins >= 8 ? 'warm' : '';
         return `<div class="kticket ${cls}">
-          <header><span>${orderNo(t)} · ${esc(t.table ? 'Table ' + t.table : t.type)}</span><span>${mins} min</span></header>
+          <header><span>${t.table ? cardLabel(esc(t.table)) + ' · ' : ''}${esc(t.type)}</span><span>${mins} min</span></header>
           ${t.customer ? `<div style="padding:6px 14px" class="muted">${esc(t.customer)}</div>` : ''}
           <ul>${t.lines.map((l, i) => `<li class="${l.done ? 'done' : ''}" data-a="k-line" data-v="${t.id}" data-i="${i}">
             <strong>${l.qty}×</strong> ${esc(l.name)}${l.variant && l.variant !== 'Regular' ? ` (${esc(l.variant)})` : ''}
@@ -309,7 +317,7 @@
     return `<div class="page">
       <div class="row"><h2 class="grow">Receipts</h2><label class="f" style="margin:0"><input type="date" id="receipts-day" value="${day}"></label></div>
       <div class="card">${list.length ? `<table><thead><tr><th>Receipt</th><th>Time</th><th>Type</th><th>Payment</th><th>Status</th><th class="num">Total</th></tr></thead><tbody>
-        ${list.map((o) => `<tr data-a="view-receipt" data-v="${o.id}"><td><strong>${orderNo(o)}</strong></td><td>${fmtTime(o.paidAt || o.createdAt)}</td><td>${esc(o.type)}${o.table ? ' T' + esc(o.table) : ''}</td>
+        ${list.map((o) => `<tr data-a="view-receipt" data-v="${o.id}"><td><strong>${orderNo(o)}</strong></td><td>${fmtTime(o.paidAt || o.createdAt)}</td><td>${esc(o.type)}${o.table ? ' · ' + cardLabel(esc(o.table)) : ''}</td>
           <td>${esc((o.payments || []).map((p) => p.method).join(' + '))}</td><td><span class="pill ${o.status}">${o.status}</span></td><td class="num">${money(o.totals ? o.totals.total : totalsOf(o).total)}</td></tr>`).join('')}
       </tbody></table>` : '<div class="muted">No receipts on this day.</div>'}</div>
     </div>`;
@@ -326,7 +334,8 @@
       ${s.gstRegNo ? `<div class="c">${esc(s.taxIdLabel)}: ${esc(s.gstRegNo)}</div>` : ''}
       <hr>
       <div class="c big">${esc(s.receiptTitle || 'ORDER SLIP')}</div>
-      <div class="r"><span>Receipt ${orderNo(o)}</span><span>${esc(o.type)}${o.table ? ' T' + esc(o.table) : ''}</span></div>
+      <div class="r"><span>Order ${orderNo(o)}</span><span>${esc(o.type)}</span></div>
+      ${o.table ? `<div class="c big">CARD NO. ${esc(o.table)}</div>` : ''}
       <div class="r"><span>${fmtDateTime(o.paidAt || o.createdAt)}</span><span>${esc(o.paidBy || o.staffName || '')}</span></div>
       ${o.customer ? `<div>Customer: ${esc(o.customer)}</div>` : ''}
       <hr>
@@ -507,7 +516,7 @@
   function exportCSV() {
     const d = reportData();
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const rows = [['Receipt', 'Date', 'Time', 'Status', 'Dining option', 'Table', 'Employee', 'Items', 'Subtotal', 'Discount', 'Service', settings().taxLabel, 'Total', 'Payments']];
+    const rows = [['Receipt', 'Date', 'Time', 'Status', 'Dining option', 'Card', 'Employee', 'Items', 'Subtotal', 'Discount', 'Service', settings().taxLabel, 'Total', 'Payments']];
     d.sold.forEach((o) => rows.push([orderNo(o), dayKey(o.paidAt), fmtTime(o.paidAt), o.status, o.type, o.table || '', o.paidBy || o.staffName,
       o.lines.map((l) => `${l.qty}x ${l.name}${l.variant !== 'Regular' ? ' (' + l.variant + ')' : ''}${l.mods.length ? ' [' + l.mods.map((m) => m.name).join(', ') + ']' : ''}`).join('; '),
       o.totals.subtotal.toFixed(2), o.totals.discount.toFixed(2), o.totals.service.toFixed(2), o.totals.gst.toFixed(2), o.totals.total.toFixed(2),
@@ -602,8 +611,8 @@
           ${fld('paynowName', 'Name shown to customer')}
           <p class="muted" style="font-size:13px">At checkout the tablet shows a PayNow QR with the exact amount. Staff confirm on your bank app that the money arrived before tapping “Received”.</p>
         </div>` : ''}
-        <div class="card"><h3 style="margin-top:0">Floor &amp; dining options</h3>
-          ${fld('tables', 'Number of tables', 'number', 'inputmode="numeric"')}
+        <div class="card"><h3 style="margin-top:0">Order cards &amp; dining options</h3>
+          ${fld('cards', 'Number of order cards', 'number', 'inputmode="numeric"')}
           <label class="f">Dining options (comma separated)<input data-set="diningOptions" value="${esc(s.diningOptions.join(', '))}"></label>
         </div>
       </div>
@@ -680,9 +689,11 @@
   }
 
   function tableModal() {
-    const n = +settings().tables || 0;
-    const busy = new Set(openOrders().filter((o) => o.id !== UI.ticket.id).map((o) => o.table));
-    return modalShell('Choose table', `<div class="tables">${Array.from({ length: n }, (_, i) => String(i + 1)).map((t) => `<button class="table-tile ${busy.has(t) ? 'busy' : ''}" data-a="set-table" data-v="${t}"><div class="t">T${t}</div><div class="muted">${busy.has(t) ? 'Occupied' : 'Free'}</div></button>`).join('')}</div>`);
+    const n = +settings().cards || 0;
+    return modalShell('Choose card number', `<div class="tables">${Array.from({ length: n }, (_, i) => String(i + 1)).map((c) => {
+      const u = cardUse(c, UI.ticket.id);
+      return `<button class="table-tile ${u ? 'busy' : ''}" data-a="set-table" data-v="${c}"><div class="t">${c}</div><div class="muted">${u ? (u.state === 'unpaid' ? 'In use, not paid' : 'In use, preparing') : 'Free'}</div></button>`;
+    }).join('')}</div>`, '', true);
   }
 
   function ticketMoreModal() {
@@ -750,6 +761,7 @@
     return modalShell(m.justPaid ? `Paid ✓${change ? ` · Change ${money(change)}` : ''}` : `Receipt ${orderNo(o)}`,
       `<div style="background:#eee;padding:12px;border-radius:12px">${receiptHTML(o)}</div>`,
       `${!m.justPaid && isMgr() && o.status === 'paid' ? '<button class="btn danger" data-a="refund" data-v="' + o.id + '">Refund</button>' : ''}<span class="grow"></span>
+       ${m.card ? `<button class="btn" data-a="free-card" data-v="${o.id}">Served, free card ${esc(m.card)}</button>` : ''}
        <button class="btn" data-a="print-receipt" data-v="${o.id}">Print receipt</button>
        <button class="btn primary" data-a="close-modal">${m.justPaid ? 'New sale' : 'Close'}</button>`);
   }
@@ -842,13 +854,18 @@
     cat(v) { UI.cat = v; UI.search = ''; render(); },
     item(v) { tapItem(v); },
     line(v) { UI.modal = { type: 'line', idx: +v }; render(); },
-    type(v) { UI.ticket.type = v; if (!/dine/i.test(v)) UI.ticket.table = null; render(); },
+    type(v) { UI.ticket.type = v; render(); },
     'pick-table'() { UI.modal = { type: 'table' }; render(); },
     'set-table'(v) {
-      const clash = openOrders().find((o) => o.table === v && o.id !== UI.ticket.id);
-      if (clash && !UI.ticket.lines.length) { UI.modal = null; loadOrder(clash.id); return; }
-      if (clash) return toast(`Table ${v} already has an open ticket (${orderNo(clash)}).`);
-      UI.ticket.table = v; UI.modal = null; render();
+      const u = cardUse(v, UI.ticket.id);
+      if (u && u.state === 'unpaid' && !UI.ticket.lines.length) { UI.modal = null; loadOrder(u.order.id); return; }
+      if (u) return toast(`Card ${v} is still in use (${orderNo(u.order)}, ${u.state === 'unpaid' ? 'not paid' : 'being prepared'}).`);
+      UI.ticket.table = v;
+      const next = UI.afterCard; UI.afterCard = null;
+      UI.modal = null;
+      if (UI.ticket.id) saveTicket({ noKitchen: true });
+      if (next) return A[next]();
+      render();
     },
     'ticket-more'() { UI.modal = { type: 'ticketMore', kind: (UI.ticket.discount || {}).kind || 'percent' }; render(); },
     'tm-kind'(v) { UI.ticket.discount = v === 'sc' ? { kind: 'sc', count: 1, guests: 1 } : { kind: v, value: 0 }; UI.ticket.customer = $('#tm-customer').value; render(); },
@@ -885,6 +902,7 @@
       persist(); UI.ticket = newTicket(); UI.modal = null; render(); toast('Ticket voided.');
     },
     'clear-ticket'() {
+      UI.afterCard = null;
       const t = UI.ticket;
       if (!t.id && t.lines.length && !confirmed('clear', 'Clear this ticket? Items not saved will be lost.', () => A['clear-ticket']())) return;
       if (t.id && t.lines.some((l) => !l.sent)) { saveTicket(); toast(`Saved ${orderNo(t)} and sent new items to the kitchen.`); }
@@ -892,13 +910,14 @@
     },
     'save-ticket'() {
       const t = UI.ticket;
-      if (/dine/i.test(t.type) && !t.table) { UI.modal = { type: 'table' }; render(); return toast('Choose a table first.'); }
+      if (!t.table) { UI.afterCard = 'save-ticket'; UI.modal = { type: 'table' }; render(); return toast('Choose the card number first.'); }
       const o = saveTicket();
-      toast(`Saved ${orderNo(o)}${o.table ? ' for table ' + o.table : ''}. Sent to kitchen.`);
+      toast(`Saved ${orderNo(o)} on card ${o.table}. Sent to kitchen.`);
       UI.ticket = newTicket(); render();
     },
     charge() {
       if (!UI.ticket.lines.length) return;
+      if (!UI.ticket.table) { UI.afterCard = 'charge'; UI.modal = { type: 'table' }; render(); return toast('Choose the card number first.'); }
       if (!UI.ticket.id) saveTicket(); // gives it a number and sends to kitchen
       UI.modal = { type: 'pay', method: 'Cash', amount: '' };
       render();
@@ -931,10 +950,15 @@
     'view-receipt'(v) { UI.modal = { type: 'receipt', orderId: v }; render(); },
     'open-order'(v) { loadOrder(v); },
     'table-tile'(v) {
-      const o = openOrders().find((x) => x.table === v);
-      if (o) return loadOrder(o.id);
-      UI.ticket = newTicket({ type: settings().diningOptions.find((d) => /dine/i.test(d)) || 'Dine in', table: v });
+      const u = cardUse(v);
+      if (u && u.state === 'unpaid') return loadOrder(u.order.id);
+      if (u) { UI.modal = { type: 'receipt', orderId: u.order.id, card: v }; return render(); }
+      UI.ticket = newTicket({ table: v });
       UI.screen = 'register'; render();
+    },
+    'free-card'(v) {
+      D.kitchen.forEach((k) => { if (k.orderId === v && k.status !== 'done') { k.status = 'done'; k.doneAt = Date.now(); } });
+      persist(); UI.modal = null; render(); toast('Card is free again.');
     },
     'k-line'(v, el) { const k = D.kitchen.find((x) => x.id === v); if (k) { const l = k.lines[+el.dataset.i]; l.done = !l.done; persist(); UI._keepScroll = true; render(); } },
     'k-done'(v) { const k = D.kitchen.find((x) => x.id === v); if (k) { k.status = 'done'; k.doneAt = Date.now(); persist(); UI._keepScroll = true; render(); } },

@@ -9,7 +9,7 @@
     const menu = JSON.parse(JSON.stringify(root.DEFAULT_MENU || { categories: [], groups: [], items: [] }));
     const categories = menu.categories, items = menu.items, groups2 = menu.groups;
     return {
-      version: 2,
+      version: 3,
       settings: {
         businessName: 'NomNomGo',
         address: '',
@@ -24,7 +24,7 @@
         gstInclusive: true,
         serviceRate: 0,
         serviceOnTakeaway: false,
-        tables: 12,
+        cards: 30,
         diningOptions: ['Dine in', 'Take out', 'Delivery'],
         paymentMethods: ['Cash', 'GCash', 'Maya', 'Card', 'Other'],
         cashNotes: [20, 50, 100, 200, 500, 1000],
@@ -69,6 +69,7 @@
           d.version = 2;
         }
         if (!d.settings.qrImages) d.settings.qrImages = {};
+        if (d.version < 3) { d.settings.cards = 30; d.version = 3; } // tables replaced by order cards 1-30
         return d;
       }
     } catch (e) { console.error('Could not load saved data', e); }
