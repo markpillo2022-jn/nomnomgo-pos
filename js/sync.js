@@ -10,6 +10,15 @@
     staff: (D) => ({ list: D.staff }),
     menu: (D) => ({ categories: D.categories, groups: D.groups, items: D.items }),
   };
+  // The shop's own Firebase project. This web config is public by design; access is protected by login + security rules.
+  const SHOP_FIREBASE = {
+    apiKey: 'AIzaSyAYbuysNCeK6NDPdY7489jx2IqwFlPGzgk',
+    authDomain: 'nomnomgo-pos.firebaseapp.com',
+    projectId: 'nomnomgo-pos',
+    storageBucket: 'nomnomgo-pos.firebasestorage.app',
+    messagingSenderId: '562921002268',
+    appId: '1:562921002268:web:947c203aa2b062ce4b16d9',
+  };
   const RECENT_MS = 3 * 864e5; // live-listen to the last 3 days; older history stays on each device
 
   let db = null, D = null, onRemote = null, base = null;
@@ -151,5 +160,5 @@ service cloud.firestore {
   }
 }`;
 
-  root.Sync = { start, stop, push, config, setConfig, parseConfig, rules, state: () => state };
+  root.Sync = { start, stop, push, config, setConfig, parseConfig, rules, state: () => state, SHOP_FIREBASE };
 })(typeof self !== 'undefined' ? self : this);

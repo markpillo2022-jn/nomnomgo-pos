@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 22';
+  const APP_VERSION = '1 Dec 2026 · 23';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -901,8 +901,9 @@
         <div class="row wrap"><button class="btn" data-a="sync-retry">Reconnect</button><button class="btn danger" data-a="sync-off">Disconnect this device</button></div></div>`;
     }
     return `<div class="card"><h3 style="margin-top:0">Sync between devices</h3>
-      <p class="muted" style="font-size:13px">Connect the cashier tablet, the kitchen phone and your own phone to the shop's free Firebase account so orders appear on every device. Do this once on each device.</p>
-      <label class="f">Firebase config (paste the whole firebaseConfig block)<textarea id="sync-cfg" rows="5" placeholder="const firebaseConfig = { apiKey: ..., projectId: ... };"></textarea></label>
+      <p class="muted" style="font-size:13px">Connect the cashier tablet, the kitchen phone and your own phone so orders appear on every device. Do this once on each device: enter the shop login and tap Connect.</p>
+      <details style="margin-bottom:8px"><summary class="muted" style="font-size:13px">Advanced: use a different Firebase project</summary>
+      <label class="f">Firebase config (leave empty to use the shop's project)<textarea id="sync-cfg" rows="5" placeholder="const firebaseConfig = { apiKey: ..., projectId: ... };"></textarea></label></details>
       <div class="two"><label class="f">Shop login email<input id="sync-email" type="email" autocomplete="off"></label>
       <label class="f">Shop login password<input id="sync-pass" type="password" autocomplete="off"></label></div>
       ${st.status === 'error' ? `<p style="color:var(--bad)">${esc(st.message)}</p>` : ''}
@@ -1659,7 +1660,9 @@
     },
     'sync-connect'() {
       let firebase;
-      try { firebase = Sync.parseConfig($('#sync-cfg').value); } catch (e) { return toast(e.message); }
+      const cfgText = ($('#sync-cfg') || {}).value || '';
+      if (!cfgText.trim()) firebase = Sync.SHOP_FIREBASE;
+      else { try { firebase = Sync.parseConfig(cfgText); } catch (e) { return toast(e.message); } }
       const email = $('#sync-email').value.trim(), password = $('#sync-pass').value;
       if (!email || !password) return toast('Enter the shop login email and password.');
       Sync.setConfig({ firebase, email, password });

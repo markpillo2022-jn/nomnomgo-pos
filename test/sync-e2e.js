@@ -33,7 +33,6 @@ const fs = require('fs');
   };
   const connect = async (p, pass) => {
     await p.click('[data-a=nav][data-v=settings]');
-    await p.fill('#sync-cfg', CONFIG);
     await p.fill('#sync-email', 'shop@nomnomgo.test');
     await p.fill('#sync-pass', pass);
     await p.click('[data-a=sync-connect]');
