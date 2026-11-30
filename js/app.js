@@ -2,6 +2,7 @@
 (function () {
   'use strict';
 
+  const APP_VERSION = '30 Nov 2026 · 7';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -152,6 +153,7 @@
       <div class="muted">Enter your 4-digit PIN</div>
       <div class="dots" id="dots">${dots}</div>
       <div class="pad">${keys.map((k) => `<button data-a="pin" data-v="${k}">${k}</button>`).join('')}</div>
+      <div class="muted" style="font-size:12px;margin-top:14px">Version ${APP_VERSION}</div>
     </div></div>`;
   }
 
