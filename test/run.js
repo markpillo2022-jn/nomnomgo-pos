@@ -36,7 +36,8 @@ t('balance after split payments', () => {
   assert.strictEqual(Calc.balance(o, {}), 0.1);
 });
 t('cash suggestions', () => {
-  assert.deepStrictEqual(Calc.cashSuggestions(23.9), [23.9, 24, 25, 30, 50, 100]);
+  assert.deepStrictEqual(Calc.cashSuggestions(23.9, [1, 5, 10, 50, 10, 20, 50, 100]), [23.9, 24, 25, 30, 50, 100]);
+  assert.deepStrictEqual(Calc.cashSuggestions(399), [399, 400, 500, 1000]);
 });
 t('CRC16 CCITT-FALSE known vector', () => {
   assert.strictEqual(PayNow.crc16('123456789'), '29B1');
@@ -53,6 +54,25 @@ t('PayNow payload structure', () => {
 t('PayNow mobile proxy gets +65', () => {
   const p = PayNow.payload({ proxyType: 'MOBILE', proxyValue: '91234567', amount: 1 });
   assert.ok(p.includes('0211+6591234567'));
+});
+
+t('money formats pesos with commas', () => {
+  assert.strictEqual(Calc.money(1234.5), '₱1,234.50');
+  assert.strictEqual(Calc.money(2.5, '$'), '$2.50');
+});
+t('Senior/PWD discount: 1 of 1 diner, VAT 12% inclusive', () => {
+  // ₱112 meal: VAT-exempt price ₱100, 20% off = ₱80
+  const r = Calc.totals({ lines: [line(112, 1)], discount: { kind: 'sc', count: 1, guests: 1 } }, { gstRate: 12, gstInclusive: true });
+  assert.strictEqual(r.vatExempt, 12);
+  assert.strictEqual(r.discount, 20);
+  assert.strictEqual(r.gst, 0);
+  assert.strictEqual(r.total, 80);
+});
+t('Senior/PWD discount: 1 of 4 diners shares the bill', () => {
+  // ₱448 bill, SC share ₱112 -> pays ₱80; others ₱336 incl. ₱36 VAT
+  const r = Calc.totals({ lines: [line(448, 1)], discount: { kind: 'sc', count: 1, guests: 4 } }, { gstRate: 12, gstInclusive: true });
+  assert.strictEqual(r.total, 416);
+  assert.strictEqual(r.gst, 36);
 });
 
 const Loyverse = require('../js/loyverse.js');

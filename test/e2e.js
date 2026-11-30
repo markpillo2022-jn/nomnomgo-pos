@@ -15,7 +15,7 @@ const path = require('path');
   const shot = (n) => (shotsDir ? page.screenshot({ path: path.join(shotsDir, n + '.png') }) : null);
   const click = (sel) => page.click(sel);
   const pin = async (p) => { for (const d of p) await click(`[data-a=pin][data-v="${d}"]`); };
-  const item = (name) => page.click(`.item:has-text("${name}")`);
+  const item = (name) => page.click(`.item:has(.name:text-is("${name}"))`);
 
   await shot('01-login');
   await pin('9999');
@@ -23,46 +23,59 @@ const path = require('path');
   await pin('1234');
   await page.waitForSelector('.register');
 
-  // Open shift with $150 float
+  // Open shift with a ₱150 float
   await click('[data-a=nav][data-v=shift]');
   await page.fill('#start-cash', '150');
   await click('[data-a=open-shift]');
   await click('[data-a=nav][data-v=register]');
 
-  // Dine-in, table 3: 12pc wings soy garlic + ranch, 2 Milkis
-  await item('Chicken Wings');
-  await page.waitForSelector('.modal');
-  if (!(await (await page.$('[data-a=m-add]')).isDisabled())) throw new Error('flavour should be required');
-  await click('.opt:has-text("12 pcs")');
-  await click('.opt:has-text("Soy Garlic")');
-  await click('.opt:has-text("Ranch")');
-  await page.fill('#m-note', 'well done');
-  await shot('02-item-modal');
-  await click('[data-a=m-add]');
+  // The real Loyverse menu is loaded (147 items, peso prices)
+  const count = await page.evaluate(() => window.NNG.D.items.length);
+  if (count !== 147) throw new Error('menu items ' + count);
+  await shot('02-menu');
+
+  // Dine-in, table 3: Bucket Chicken ₱399 + 2 Milkis original ₱49
+  await item('Bucket Chicken');
   await click('[data-a=cat][data-v=c_drinks]');
-  await item('Milkis');
-  await item('Milkis');
+  await item('Milkis original');
+  await item('Milkis original');
   await click('[data-a=pick-table]');
   await click('[data-a=set-table][data-v="3"]');
   await shot('03-ticket');
   await click('[data-a=save-ticket]');
 
-  // Takeaway ramyeon + cheese, cash $20
-  await click('[data-a=type][data-v="Takeaway"]');
+  // Take out: Cheesy Spicy Noodle is variable price -> type ₱159, cash ₱200
+  await click('[data-a=type][data-v="Take out"]');
   await click('[data-a=cat][data-v=c_noodles]');
-  await item('Ramyeon');
-  await click('.opt:has-text("Cheese")');
+  await item('Cheesy Spicy Noodle');
+  await page.waitForSelector('#m-price');
+  await click('[data-a=m-add]');
+  if (!(await page.$('#m-price'))) throw new Error('should require a price');
+  await page.fill('#m-price', '159');
   await click('[data-a=m-add]');
   await click('[data-a=charge]');
   await page.waitForSelector('.due');
   await shot('04-pay-cash');
-  await click('[data-a=pay-quick][data-v="20"]');
+  await click('[data-a=pay-quick][data-v="200"]');
   await click('[data-a=pay-confirm]');
   await page.waitForSelector('.receipt');
   const head = await page.textContent('.modal header h3');
-  if (!head.includes('Change $9.60')) throw new Error('change wrong: ' + head);
+  if (!head.includes('Change ₱41.00')) throw new Error('change wrong: ' + head);
   await shot('05-receipt');
   await click('[data-a=close-modal]');
+
+  // Senior citizen discount on a ₱129 Buffalo: 129/1.12 = 115.18, less 20% = 92.14
+  await click('[data-a=cat][data-v=c_chicken]');
+  await item('Buffalo');
+  await click('[data-a=ticket-more]');
+  await click('[data-a=tm-kind][data-v=sc]');
+  await page.fill('#tm-sc-id', 'SC-12345');
+  await click('[data-a=tm-save]');
+  const scTotal = await page.textContent('.grand span:last-child');
+  if (scTotal !== '₱92.14') throw new Error('senior total ' + scTotal);
+  await shot('05b-senior');
+  await click('[data-a=clear-ticket]');
+  await click('[data-a=confirm-yes]');
 
   // Kitchen
   await click('[data-a=nav][data-v=kitchen]');
@@ -71,20 +84,15 @@ const path = require('path');
   await shot('06-kitchen');
   await click('.kticket [data-a=k-done]');
 
-  // PayNow setup, then settle table 3 by split PayNow $15 + card
-  await click('[data-a=nav][data-v=settings]');
-  await page.fill('[data-set=paynowValue]', '202412345A');
-  await page.press('[data-set=paynowValue]', 'Tab');
+  // Settle table 3: GCash ₱200 + Card for the rest
   await click('[data-a=nav][data-v=tickets]');
   await click('[data-a=table-tile][data-v="3"]');
   const total = await page.textContent('.grand span:last-child');
-  if (total !== '$31.70') throw new Error('table 3 total ' + total);
+  if (total !== '₱497.00') throw new Error('table 3 total ' + total);
   await click('[data-a=charge]');
-  await click('[data-a=pay-method][data-v=PayNow]');
-  await page.fill('#pay-amt', '15');
-  await page.dispatchEvent('#pay-amt', 'change');
-  await page.waitForSelector('.qr img');
-  await shot('07-paynow');
+  await click('[data-a=pay-method][data-v=GCash]');
+  await page.fill('#pay-amt', '200');
+  await shot('07-gcash');
   await click('[data-a=pay-confirm]');
   await click('[data-a=pay-method][data-v=Card]');
   await click('[data-a=pay-confirm]');
@@ -94,14 +102,14 @@ const path = require('path');
   // Reports
   await click('[data-a=nav][data-v=reports]');
   const net = await page.textContent('.stat .v');
-  if (net !== '$42.10') throw new Error('net sales ' + net);
+  if (net !== '₱656.00') throw new Error('net sales ' + net);
   await shot('08-reports');
 
-  // Close shift: expected 150 + 10.40
+  // Close shift: expected 150 + 159 cash
   await click('[data-a=nav][data-v=shift]');
   const expected = await page.textContent('.stat:nth-child(2) .v');
-  if (expected !== '$160.40') throw new Error('expected cash ' + expected);
-  await page.fill('#count-cash', '160.40');
+  if (expected !== '₱309.00') throw new Error('expected cash ' + expected);
+  await page.fill('#count-cash', '309');
   await click('[data-a=close-shift]');
 
   // Refund a receipt through the in-app confirmation
@@ -134,7 +142,7 @@ const path = require('path');
   if (!impText.includes('Imported 2 items in 2 categories')) throw new Error('import: ' + impText);
   await click('[data-a=close-modal]');
   await click('[data-a=nav][data-v=register]');
-  await click('.item:has-text("Wings")');
+  await item('Wings');
   if (!(await page.$('.opt:has-text("12pc")'))) throw new Error('imported variants missing');
   await click('[data-a=close-modal]');
   await click('[data-a=logout]');

@@ -4,7 +4,7 @@
 
   const D = Store.load();
   const uid = Store.uid;
-  const money = Calc.money;
+  const money = (n) => Calc.money(n, D.settings.currency);
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const persist = () => { if (!Store.save(D)) toast('Could not save. Storage may be full: export a backup in Settings.'); };
@@ -139,7 +139,7 @@
             const min = Math.min(...prices), max = Math.max(...prices);
             return `<button class="item ${i.soldOut ? 'soldout' : ''}" style="--c:${esc(c ? c.color : '#999')}" data-a="item" data-v="${i.id}">
               <span class="name">${esc(i.name)}</span>
-              <span class="price">${min === max ? money(min) : `${money(min)} – ${money(max)}`}</span>
+              <span class="price">${i.variablePrice ? 'Enter price' : min === max ? money(min) : `${money(min)} – ${money(max)}`}</span>
             </button>`;
           }).join('') || `<div class="empty">No items${q ? ' match your search' : ' in this category'}.</div>`}
         </div>
@@ -163,9 +163,9 @@
             </div>`).join('') : '<div class="empty">Tap an item to start an order.</div>'}
         </div>
         <div class="totals">
-          ${tot.discount ? `<div class="r"><span>Subtotal</span><span>${money(tot.subtotal)}</span></div><div class="r"><span>Discount</span><span>−${money(tot.discount)}</span></div>` : ''}
+          ${tot.discount || tot.vatExempt ? `<div class="r"><span>Subtotal</span><span>${money(tot.subtotal)}</span></div>` : ''}${tot.vatExempt ? `<div class="r"><span>${esc(s.taxLabel)} exempt (SC/PWD)</span><span>−${money(tot.vatExempt)}</span></div>` : ''}${tot.discount ? `<div class="r"><span>${discountLabel(t)}</span><span>−${money(tot.discount)}</span></div>` : ''}
           ${tot.service ? `<div class="r"><span>Service charge ${s.serviceRate}%</span><span>${money(tot.service)}</span></div>` : ''}
-          ${tot.gst ? `<div class="r muted"><span>GST ${s.gstRate}%${tot.gstInclusive ? ' (included)' : ''}</span><span>${money(tot.gst)}</span></div>` : ''}
+          ${tot.gst ? `<div class="r muted"><span>${esc(s.taxLabel)} ${s.gstRate}%${tot.gstInclusive ? ' (included)' : ''}</span><span>${money(tot.gst)}</span></div>` : ''}
           ${t.payments.length ? `<div class="r"><span>Paid</span><span>${money(Calc.paid(t))}</span></div>` : ''}
           <div class="r grand"><span>${t.payments.length ? 'Balance' : 'Total'}</span><span>${money(t.payments.length ? balanceOf(t) : tot.total)}</span></div>
         </div>
@@ -178,9 +178,16 @@
     </div>`;
   }
 
+  function discountLabel(o) {
+    const d = o.discount || {};
+    if (d.kind === 'sc') return `SC/PWD 20% (${d.count} of ${d.guests})`;
+    if (d.kind === 'percent') return `Discount ${d.value}%`;
+    return 'Discount';
+  }
+
   function addLine(item, variant, mods, qty, note) {
     const t = UI.ticket;
-    const key = (l) => [l.itemId, l.variant, l.mods.map((m) => m.group + ':' + m.name).join('|'), l.note || ''].join('#');
+    const key = (l) => [l.itemId, l.variant, l.unitPrice, l.mods.map((m) => m.group + ':' + m.name).join('|'), l.note || ''].join('#');
     const line = { itemId: item.id, name: item.name, variant: variant.name, unitPrice: variant.price, mods, qty, note: note || '', sent: false, catId: item.catId };
     const existing = t.lines.find((l) => !l.sent && key(l) === key(line));
     if (existing) existing.qty += qty; else t.lines.push(line);
@@ -191,8 +198,8 @@
     const item = itemById(id);
     if (!item) return;
     if (item.soldOut) return toast(`${item.name} is sold out.`);
-    if (item.variants.length === 1 && !item.groups.length) return addLine(item, item.variants[0], [], 1, '');
-    UI.modal = { type: 'item', itemId: id, variant: 0, sel: {}, qty: 1, note: '' };
+    if (item.variants.length === 1 && !item.groups.length && !item.variablePrice) return addLine(item, item.variants[0], [], 1, '');
+    UI.modal = { type: 'item', itemId: id, variant: 0, sel: {}, qty: 1, note: '', price: '' };
     render();
   }
 
@@ -316,9 +323,9 @@
       <div class="c big">${esc(s.businessName)}</div>
       ${s.address ? `<div class="c">${esc(s.address)}</div>` : ''}
       ${s.phone ? `<div class="c">Tel: ${esc(s.phone)}</div>` : ''}
-      ${s.gstRegNo ? `<div class="c">GST Reg No: ${esc(s.gstRegNo)}</div>` : ''}
+      ${s.gstRegNo ? `<div class="c">${esc(s.taxIdLabel)}: ${esc(s.gstRegNo)}</div>` : ''}
       <hr>
-      <div class="c big">${s.gstRegNo ? 'TAX INVOICE' : 'RECEIPT'}</div>
+      <div class="c big">${esc(s.receiptTitle || 'ORDER SLIP')}</div>
       <div class="r"><span>Receipt ${orderNo(o)}</span><span>${esc(o.type)}${o.table ? ' T' + esc(o.table) : ''}</span></div>
       <div class="r"><span>${fmtDateTime(o.paidAt || o.createdAt)}</span><span>${esc(o.paidBy || o.staffName || '')}</span></div>
       ${o.customer ? `<div>Customer: ${esc(o.customer)}</div>` : ''}
@@ -327,11 +334,11 @@
         ${l.mods.map((m) => `<div style="padding-left:12px">+ ${esc(m.name)}${m.price ? ' ' + money(m.price) : ''}</div>`).join('')}`).join('')}
       <hr>
       <div class="r"><span>Subtotal</span><span>${money(tot.subtotal)}</span></div>
-      ${tot.discount ? `<div class="r"><span>Discount</span><span>-${money(tot.discount)}</span></div>` : ''}
+      ${tot.vatExempt ? `<div class="r"><span>${esc(s.taxLabel)} exempt (SC/PWD)</span><span>-${money(tot.vatExempt)}</span></div>` : ''}${tot.discount ? `<div class="r"><span>${discountLabel(o)}</span><span>-${money(tot.discount)}</span></div>` : ''}${o.discount && o.discount.kind === 'sc' && o.discount.idNo ? `<div>SC/PWD ID: ${esc(o.discount.idNo)} ${esc(o.discount.name || '')}</div>` : ''}
       ${tot.service ? `<div class="r"><span>Service charge</span><span>${money(tot.service)}</span></div>` : ''}
-      ${tot.gst && !tot.gstInclusive ? `<div class="r"><span>GST ${s.gstRate}%</span><span>${money(tot.gst)}</span></div>` : ''}
+      ${tot.gst && !tot.gstInclusive ? `<div class="r"><span>${esc(s.taxLabel)} ${s.gstRate}%</span><span>${money(tot.gst)}</span></div>` : ''}
       <div class="r big"><span>TOTAL</span><span>${money(tot.total)}</span></div>
-      ${tot.gst && tot.gstInclusive ? `<div class="r"><span>Incl. GST ${s.gstRate}%</span><span>${money(tot.gst)}</span></div>` : ''}
+      ${tot.gst && tot.gstInclusive ? `<div class="r"><span>Incl. ${esc(s.taxLabel)} ${s.gstRate}%</span><span>${money(tot.gst)}</span></div>` : ''}
       <hr>
       ${(o.payments || []).map((p) => `<div class="r"><span>${esc(p.method)}</span><span>${money(p.tendered || p.amount)}</span></div>`).join('')}
       ${change ? `<div class="r"><span>Change</span><span>${money(change)}</span></div>` : ''}
@@ -484,7 +491,7 @@
         <div class="stat"><div class="k">Discounts</div><div class="v">${f(d.disc)}</div></div>
         <div class="stat"><div class="k">Refunds</div><div class="v">${f(d.refunded)}</div></div>
         ${d.svc ? `<div class="stat"><div class="k">Service charge</div><div class="v">${f(d.svc)}</div></div>` : ''}
-        <div class="stat"><div class="k">GST</div><div class="v">${f(d.gst)}</div></div>
+        <div class="stat"><div class="k">${esc(settings().taxLabel)}</div><div class="v">${f(d.gst)}</div></div>
       </div>
       <div class="two">
         ${barTable('By payment type', d.byPay)}
@@ -500,7 +507,7 @@
   function exportCSV() {
     const d = reportData();
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const rows = [['Receipt', 'Date', 'Time', 'Status', 'Dining option', 'Table', 'Employee', 'Items', 'Subtotal', 'Discount', 'Service', 'GST', 'Total', 'Payments']];
+    const rows = [['Receipt', 'Date', 'Time', 'Status', 'Dining option', 'Table', 'Employee', 'Items', 'Subtotal', 'Discount', 'Service', settings().taxLabel, 'Total', 'Payments']];
     d.sold.forEach((o) => rows.push([orderNo(o), dayKey(o.paidAt), fmtTime(o.paidAt), o.status, o.type, o.table || '', o.paidBy || o.staffName,
       o.lines.map((l) => `${l.qty}x ${l.name}${l.variant !== 'Regular' ? ' (' + l.variant + ')' : ''}${l.mods.length ? ' [' + l.mods.map((m) => m.name).join(', ') + ']' : ''}`).join('; '),
       o.totals.subtotal.toFixed(2), o.totals.discount.toFixed(2), o.totals.service.toFixed(2), o.totals.gst.toFixed(2), o.totals.total.toFixed(2),
@@ -568,22 +575,33 @@
           ${fld('businessName', 'Business name')}
           ${fld('address', 'Address')}
           ${fld('phone', 'Phone')}
-          ${fld('gstRegNo', 'GST registration no. (leave blank if not GST-registered)')}
+          ${fld('taxIdLabel', 'Tax ID label on receipt (e.g. VAT Reg TIN)')}
+          ${fld('gstRegNo', 'Tax ID / TIN (leave blank to hide)')}
+          ${fld('receiptTitle', 'Receipt title')}
           ${fld('receiptFooter', 'Receipt footer')}
         </div>
         <div class="card"><h3 style="margin-top:0">Tax &amp; charges</h3>
-          ${fld('gstRate', 'GST rate %', 'number', 'step="0.1" inputmode="decimal"')}
-          ${chk('gstInclusive', 'Menu prices already include GST (nett pricing)')}
+          ${fld('currency', 'Currency symbol')}
+          ${fld('taxLabel', 'Tax name (e.g. VAT)')}
+          ${fld('gstRate', 'Tax rate % (0 for none)', 'number', 'step="0.1" inputmode="decimal"')}
+          ${chk('gstInclusive', 'Menu prices already include tax')}
           ${fld('serviceRate', 'Service charge % (0 for none)', 'number', 'step="0.1" inputmode="decimal"')}
           ${chk('serviceOnTakeaway', 'Also charge service on takeaway / delivery')}
           ${fld('maxCashierDiscount', 'Max discount % a cashier can give', 'number', 'inputmode="numeric"')}
         </div>
-        <div class="card"><h3 style="margin-top:0">PayNow</h3>
+        <div class="card"><h3 style="margin-top:0">Payment types</h3>
+          <label class="f">Payment types (comma separated)<input data-set="paymentMethods" value="${esc(s.paymentMethods.join(', '))}"></label>
+          <p class="muted" style="font-size:13px">Optional: upload your GCash / Maya QR code picture so customers can scan it from the tablet at checkout.</p>
+          ${s.paymentMethods.filter((x) => !/^(cash|card|other|paynow)$/i.test(x)).map((x) => `<div class="row" style="margin-bottom:8px"><span class="grow">${esc(x)} QR</span>
+            ${s.qrImages[x] ? `<img src="${s.qrImages[x]}" alt="" style="width:48px;height:48px;object-fit:contain"><button class="btn small danger" data-a="qr-remove" data-v="${esc(x)}">Remove</button>` : ''}
+            <label class="btn small">${s.qrImages[x] ? 'Change' : 'Upload'}<input type="file" accept="image/*" data-qr="${esc(x)}" hidden></label></div>`).join('')}
+        </div>
+        ${s.paymentMethods.includes('PayNow') ? `        <div class="card"><h3 style="margin-top:0">PayNow</h3>
           <label class="f">PayNow to<select data-set="paynowType"><option value="UEN" ${s.paynowType === 'UEN' ? 'selected' : ''}>Business UEN</option><option value="MOBILE" ${s.paynowType === 'MOBILE' ? 'selected' : ''}>Mobile number</option></select></label>
           ${fld('paynowValue', 'UEN or mobile number')}
           ${fld('paynowName', 'Name shown to customer')}
           <p class="muted" style="font-size:13px">At checkout the tablet shows a PayNow QR with the exact amount. Staff confirm on your bank app that the money arrived before tapping “Received”.</p>
-        </div>
+        </div>` : ''}
         <div class="card"><h3 style="margin-top:0">Floor &amp; dining options</h3>
           ${fld('tables', 'Number of tables', 'number', 'inputmode="numeric"')}
           <label class="f">Dining options (comma separated)<input data-set="diningOptions" value="${esc(s.diningOptions.join(', '))}"></label>
@@ -620,7 +638,8 @@
     const item = itemById(m.itemId);
     const v = item.variants[m.variant];
     const mods = selectedMods(m);
-    return (v.price + mods.reduce((s, x) => s + x.price, 0)) * m.qty;
+    const base = item.variablePrice ? parseFloat(m.price) || 0 : v.price;
+    return (base + mods.reduce((s, x) => s + x.price, 0)) * m.qty;
   }
 
   function selectedMods(m) {
@@ -642,6 +661,7 @@
       ${item.variants.length > 1 ? `<div class="opt-group"><h4>Size</h4><div class="opts">${item.variants.map((v, i) => `<button class="opt ${m.variant === i ? 'on' : ''}" data-a="m-variant" data-v="${i}">${esc(v.name)}<small>${money(v.price)}</small></button>`).join('')}</div></div>` : ''}
       ${groups.map((g) => `<div class="opt-group"><h4>${esc(g.name)} <small>${g.min > 0 ? 'Required' : 'Optional'}${g.max > 1 ? ` · up to ${g.max}` : ''}</small></h4>
         <div class="opts">${g.options.map((o, i) => `<button class="opt ${(m.sel[g.id] || []).includes(i) ? 'on' : ''}" data-a="m-opt" data-g="${g.id}" data-v="${i}">${esc(o.name)}${o.price ? `<small>+${money(o.price)}</small>` : ''}</button>`).join('')}</div></div>`).join('')}
+      ${item.variablePrice ? `<label class="f">Price<input id="m-price" type="number" inputmode="decimal" step="0.01" value="${esc(m.price)}" placeholder="Enter price"></label>` : ''}
       <label class="f">Note for kitchen<input id="m-note" value="${esc(m.note)}" placeholder="e.g. sauce on the side"></label>
       <div class="stepper"><button data-a="m-qty" data-v="-1">−</button><span class="n">${m.qty}</span><button data-a="m-qty" data-v="1">+</button></div>`,
       `<span class="grow muted">${missing.length ? 'Choose ' + missing.map((g) => esc(g.name)).join(', ') : ''}</span>
@@ -671,10 +691,14 @@
     return modalShell('Ticket options', `
       <label class="f">Customer name / phone<input id="tm-customer" value="${esc(t.customer)}" placeholder="For takeaway or delivery"></label>
       <h4>Discount</h4>
-      <div class="row"><div class="seg" style="width:200px"><button class="${d.kind === 'percent' ? 'on' : ''}" data-a="tm-kind" data-v="percent">%</button><button class="${d.kind === 'amount' ? 'on' : ''}" data-a="tm-kind" data-v="amount">$</button></div>
-        <input id="tm-disc" type="number" inputmode="decimal" step="0.01" value="${d.value || ''}" style="padding:11px;border-radius:10px;border:1px solid var(--line);width:120px"></div>
+      <div class="seg" style="max-width:420px"><button class="${d.kind === 'percent' ? 'on' : ''}" data-a="tm-kind" data-v="percent">%</button><button class="${d.kind === 'amount' ? 'on' : ''}" data-a="tm-kind" data-v="amount">${esc(settings().currency)}</button><button class="${d.kind === 'sc' ? 'on' : ''}" data-a="tm-kind" data-v="sc">Senior / PWD</button></div>
+      ${d.kind === 'sc' ? `<p class="muted">20% off and no ${esc(settings().taxLabel)} on the senior's / PWD's share of the bill.</p>
+        <div class="two"><label class="f">Seniors / PWD at the table<input id="tm-sc-count" type="number" inputmode="numeric" value="${d.count || 1}"></label>
+        <label class="f">Total people sharing the bill<input id="tm-sc-guests" type="number" inputmode="numeric" value="${d.guests || 1}"></label></div>
+        <div class="two"><label class="f">SC / PWD ID no.<input id="tm-sc-id" value="${esc(d.idNo || '')}"></label><label class="f">Name<input id="tm-sc-name" value="${esc(d.name || '')}"></label></div>` : `
+      <div class="row" style="margin-top:8px"><input id="tm-disc" type="number" inputmode="decimal" step="0.01" value="${d.value || ''}" style="padding:11px;border-radius:10px;border:1px solid var(--line);width:140px"></div>
       <div class="row wrap" style="margin-top:8px">${[5, 10, 15, 20].map((p) => `<button class="btn small ghost" data-a="tm-quick" data-v="${p}">${p}%</button>`).join('')}</div>
-      ${!isMgr() ? `<p class="muted">Cashiers can give up to ${settings().maxCashierDiscount}% off.</p>` : ''}
+      ${!isMgr() ? `<p class="muted">Cashiers can give up to ${settings().maxCashierDiscount}% off.</p>` : ''}`}
       ${t.id && isMgr() && !t.payments.length ? `<hr style="margin:16px 0;border:0;border-top:1px solid var(--line)"><button class="btn danger" data-a="void-ticket">Void this ticket</button>` : ''}`,
       `<button class="btn primary" data-a="tm-save">Apply</button>`);
   }
@@ -688,7 +712,7 @@
     if (m.method === 'Cash') {
       const change = !isNaN(amt) && amt > due ? amt - due : 0;
       right = `<label class="f">Cash received<input id="pay-amt" type="number" inputmode="decimal" step="0.01" value="${esc(m.amount)}" placeholder="${due.toFixed(2)}"></label>
-        <div class="quick">${Calc.cashSuggestions(due).map((v) => `<button data-a="pay-quick" data-v="${v}">${money(v)}</button>`).join('')}</div>
+        <div class="quick">${Calc.cashSuggestions(due, s.cashNotes).map((v) => `<button data-a="pay-quick" data-v="${v}">${money(v)}</button>`).join('')}</div>
         <div style="margin-top:14px;font-size:22px">Change: <strong>${money(change)}</strong></div>`;
     } else if (m.method === 'PayNow') {
       const payAmt = isNaN(amt) ? due : Math.min(amt, due);
@@ -705,11 +729,12 @@
       }
       right += `<label class="f" style="margin-top:8px">Amount (change for split bill)<input id="pay-amt" type="number" inputmode="decimal" step="0.01" value="${esc(m.amount)}" placeholder="${due.toFixed(2)}"></label>`;
     } else {
-      right = `<p>Take ${m.method === 'Card' ? 'the card payment on your card terminal' : 'the payment'}, then tap the button below.</p>
+      const img = s.qrImages[m.method];
+      right = `${img ? `<div class="qr"><img src="${img}" alt="${esc(m.method)} QR code" style="image-rendering:auto;border-color:#1971c2"><div><strong>${money(due)}</strong>: customer scans with ${esc(m.method)}</div><div class="muted">Check the payment arrived before tapping the button.</div></div>` : `<p>Take ${m.method === 'Card' ? 'the card payment on your card terminal' : 'the payment'}, then tap the button below.</p>`}
         <label class="f">Amount (change for split bill)<input id="pay-amt" type="number" inputmode="decimal" step="0.01" value="${esc(m.amount)}" placeholder="${due.toFixed(2)}"></label>`;
     }
     const label = m.method === 'Cash' ? 'Cash received' : m.method === 'PayNow' ? 'PayNow received' : `${m.method} payment done`;
-    const methods = ['Cash', 'Card', 'PayNow', 'GrabPay', 'Other'];
+    const methods = s.paymentMethods;
     return modalShell(`Charge ${t.no ? orderNo(t) : ''}`, `<div class="pay-grid">
         <div><div class="muted">Amount due</div><div class="due">${money(due)}</div>
           ${t.payments.length ? `<div class="muted">Paid so far: ${t.payments.map((p) => `${esc(p.method)} ${money(p.amount)}`).join(', ')}</div>` : ''}
@@ -741,6 +766,7 @@
       <button class="btn small ghost" data-a="ei-add-var">+ Add size</button>
       <h4>Modifiers</h4>
       ${D.groups.map((g) => `<label class="chk"><input type="checkbox" data-grp="${g.id}" ${i.groups.includes(g.id) ? 'checked' : ''}> ${esc(g.name)}</label>`).join('')}
+      <label class="chk"><input type="checkbox" id="ei-variable" ${i.variablePrice ? 'checked' : ''}> Price is typed in at the time of sale</label>
       <label class="chk"><input type="checkbox" id="ei-active" ${i.active ? 'checked' : ''}> Show on sale screen</label>`,
       `${i.id ? '<button class="btn danger" data-a="ei-delete">Delete</button>' : ''}<span class="grow"></span><button class="btn primary" data-a="ei-save">Save</button>`);
   }
@@ -825,12 +851,21 @@
       UI.ticket.table = v; UI.modal = null; render();
     },
     'ticket-more'() { UI.modal = { type: 'ticketMore', kind: (UI.ticket.discount || {}).kind || 'percent' }; render(); },
-    'tm-kind'(v) { UI.ticket.discount = Object.assign({ value: 0 }, UI.ticket.discount, { kind: v }); UI.ticket.customer = $('#tm-customer').value; render(); },
+    'tm-kind'(v) { UI.ticket.discount = v === 'sc' ? { kind: 'sc', count: 1, guests: 1 } : { kind: v, value: 0 }; UI.ticket.customer = $('#tm-customer').value; render(); },
     'tm-quick'(v) { $('#tm-disc').value = v; UI.ticket.discount = { kind: 'percent', value: +v }; UI.ticket.customer = $('#tm-customer').value; render(); },
     'tm-save'() {
       const t = UI.ticket;
-      const val = parseFloat($('#tm-disc').value) || 0;
       const kind = (t.discount || {}).kind || 'percent';
+      if (kind === 'sc') {
+        const guests = Math.max(1, parseInt($('#tm-sc-guests').value, 10) || 1);
+        const count = Math.min(guests, Math.max(0, parseInt($('#tm-sc-count').value, 10) || 0));
+        t.discount = count ? { kind, count, guests, idNo: $('#tm-sc-id').value.trim(), name: $('#tm-sc-name').value.trim() } : null;
+        t.customer = $('#tm-customer').value.trim();
+        UI.modal = null;
+        if (t.id) saveTicket({ noKitchen: true });
+        return render();
+      }
+      const val = parseFloat($('#tm-disc').value) || 0;
       if (!isMgr() && val > 0) {
         const sub = totalsOf(Object.assign({}, t, { discount: null })).subtotal;
         const pct = kind === 'percent' ? val : (val / (sub || 1)) * 100;
@@ -1011,12 +1046,13 @@
       localStorage.removeItem(Store.KEY); location.reload();
     },
     'close-modal'() { UI.modal = null; render(); },
+    'qr-remove'(v) { delete D.settings.qrImages[v]; persist(); UI._keepScroll = true; render(); },
     'confirm-yes'() { const m = UI.modal; UI.modal = m.prev; UI._confirmed = m.key; m.rerun(); UI._confirmed = null; },
     'confirm-no'() { UI.modal = UI.modal.prev; render(); },
     backdrop(v, el, ev) { if (ev.target === el && UI.modal && !['pay', 'confirm'].includes(UI.modal.type)) { UI.modal = null; render(); } },
-    'm-variant'(v) { UI.modal.note = $('#m-note').value; UI.modal.variant = +v; render(); },
+    'm-variant'(v) { UI.modal.note = $('#m-note').value; if ($('#m-price')) UI.modal.price = $('#m-price').value; UI.modal.variant = +v; render(); },
     'm-opt'(v, el) {
-      const m = UI.modal; m.note = $('#m-note').value;
+      const m = UI.modal; m.note = $('#m-note').value; if ($('#m-price')) UI.modal.price = $('#m-price').value;
       const g = groupById(el.dataset.g); const i = +v;
       const cur = m.sel[g.id] || [];
       if (cur.includes(i)) m.sel[g.id] = cur.filter((x) => x !== i);
@@ -1025,12 +1061,18 @@
       else return toast(`Up to ${g.max} for ${g.name}.`);
       render();
     },
-    'm-qty'(v) { const m = UI.modal; m.note = $('#m-note').value; m.qty = Math.max(1, m.qty + +v); render(); },
+    'm-qty'(v) { const m = UI.modal; m.note = $('#m-note').value; if ($('#m-price')) UI.modal.price = $('#m-price').value; m.qty = Math.max(1, m.qty + +v); render(); },
     'm-add'() {
       const m = UI.modal; const item = itemById(m.itemId);
       const note = $('#m-note').value.trim();
+      let variant = item.variants[m.variant];
+      if (item.variablePrice) {
+        const p = Math.round((parseFloat($('#m-price').value) || 0) * 100) / 100;
+        if (!(p > 0)) return toast('Enter the price.');
+        variant = { name: variant.name, price: p };
+      }
       UI.modal = null;
-      addLine(item, item.variants[m.variant], selectedMods(m), m.qty, note);
+      addLine(item, variant, selectedMods(m), m.qty, note);
     },
     'l-qty'(v) {
       const l = UI.ticket.lines[UI.modal.idx];
@@ -1057,6 +1099,7 @@
     d.name = $('#ei-name').value;
     d.catId = $('#ei-cat').value;
     d.active = $('#ei-active').checked;
+    d.variablePrice = $('#ei-variable').checked;
     d.variants = d.variants.map((v, i) => ({ name: $(`[data-var-name="${i}"]`).value, price: Math.round((parseFloat($(`[data-var-price="${i}"]`).value) || 0) * 100) / 100 }));
     d.groups = D.groups.filter((g) => $(`[data-grp="${g.id}"]`).checked).map((g) => g.id);
   }
@@ -1099,12 +1142,29 @@
       const k = el.dataset.set;
       let v = el.type === 'checkbox' ? el.checked : el.value;
       if (el.type === 'number') v = parseFloat(v) || 0;
-      if (k === 'diningOptions') v = String(v).split(',').map((s) => s.trim()).filter(Boolean);
+      if (k === 'diningOptions' || k === 'paymentMethods') v = String(v).split(',').map((s) => s.trim()).filter(Boolean);
+      if (k === 'paymentMethods' && !v.length) v = ['Cash'];
       if (k === 'diningOptions' && !v.length) v = ['Dine in', 'Takeaway'];
       D.settings[k] = v; persist(); toast('Saved.');
+      if (k === 'paymentMethods' || k === 'currency') { UI._keepScroll = true; render(); }
       if (k === 'diningOptions') UI.ticket.type = v[0];
     } else if (el.id === 'pay-amt' && UI.modal && UI.modal.type === 'pay') {
       UI.modal.amount = el.value; if (UI.modal.method === 'PayNow') render();
+    } else if (el.dataset.qr && el.files[0]) {
+      const method = el.dataset.qr;
+      const img = new Image();
+      img.onload = () => {
+        // Shrink the picture so it fits comfortably in the tablet's storage.
+        const scale = Math.min(1, 600 / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        D.settings.qrImages[method] = c.toDataURL('image/png');
+        persist(); UI._keepScroll = true; render(); toast(`${method} QR saved.`);
+        URL.revokeObjectURL(img.src);
+      };
+      img.onerror = () => toast('Could not read that picture.');
+      img.src = URL.createObjectURL(el.files[0]);
     } else if (el.id === 'receipts-day') { UI.receiptsDay = el.value || dayKey(); render(); }
     else if (el.id === 'rep-from' || el.id === 'rep-to') { UI.report[el.id === 'rep-from' ? 'from' : 'to'] = el.value; render(); }
     else if (el.id === 'imp-file' && el.files[0]) {

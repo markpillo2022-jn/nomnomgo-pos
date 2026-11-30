@@ -80,7 +80,8 @@
         items.push(item);
       }
       const price = [storePrice, iPrice, iDefault].map((i) => num(get(i))).find((v) => v !== null);
-      if (price === undefined) warnings.push(`"${item.name}": no price found, set to $0.00. Variable-price items need a price.`);
+      if ([storePrice, iPrice, iDefault].some((i) => /^variable$/i.test(get(i)))) { item.variablePrice = true; item.variants.push({ name: 'Regular', price: 0 }); return; }
+      if (price === undefined) warnings.push(`"${item.name}": no price found, set to 0.00.`);
       const vName = iOpt.map(get).filter(Boolean).join(' / ') || 'Regular';
       item.variants.push({ name: vName, price: price || 0 });
     });
