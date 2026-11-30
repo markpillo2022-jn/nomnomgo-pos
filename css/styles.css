@@ -264,3 +264,16 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
   .menu-top { align-items: flex-start; }
   .menu-top .search { width: 170px; }
 }
+
+/* Login role choice and cashier screens */
+.login-box { position: relative; }
+.login-back { position: absolute; top: 14px; left: 14px; }
+.role-pick { display: grid; gap: 12px; }
+.role-pick button { display: flex; align-items: center; gap: 14px; padding: 20px; border-radius: 16px; background: #f0ebe7; font-size: 20px; font-weight: 800; text-align: left; min-height: 76px; }
+.role-pick button:first-child { background: var(--brand); color: #fff; }
+.role-pick .ic { font-size: 28px; }
+.center-page { display: flex; align-items: flex-start; justify-content: center; padding-top: 6vh; }
+.start-card { width: min(460px, 100%); }
+.start-card input { font-size: 22px !important; }
+.order-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 14px 12px; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 8px; text-align: left; background: #fff; min-height: 56px; }
+.order-row .go { color: var(--brand); font-weight: 700; }

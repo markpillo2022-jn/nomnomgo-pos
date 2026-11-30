@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 13';
+  const APP_VERSION = '1 Dec 2026 · 14';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -114,7 +114,10 @@
     if (!UI.user) { app.innerHTML = loginView(); renderModal(); return; }
     const screens = { register: registerView, tickets: ticketsView, kitchen: kitchenView, receipts: receiptsView, shift: shiftView, reports: reportsView, items: itemsView, settings: settingsView };
     if (UI.override && Date.now() > UI.override.until) UI.override = null;
-    if (!isMgr() && MANAGER_SCREENS.includes(UI.screen) && !(UI.screen === 'receipts' && UI.override)) UI.screen = 'register';
+    if (!isMgr()) {
+      if (!['register', 'shift'].includes(UI.screen)) UI.screen = 'register';
+      if (!openShift() && !(UI.modal && UI.modal.type === 'shiftClosed')) UI.screen = 'shift';
+    }
     const view = screens[UI.screen] || registerView;
     const scrollEl = $('.page, .items', app);
     const scroll = scrollEl ? scrollEl.scrollTop : 0;
@@ -127,6 +130,18 @@
 
   function topbar() {
     const open = openOrders().length;
+    if (!isMgr()) {
+      const sh = openShift();
+      return `<div class="topbar cashier">
+        <div class="logo">NomNom<span>Go</span></div>
+        ${sh ? `<button class="nav-btn ${UI.screen === 'register' ? 'active' : ''}" data-a="nav" data-v="register">Sale</button>
+        <button class="nav-btn" data-a="cashier-orders">Orders${open ? `<span class="badge">${open}</span>` : ''}</button>` : ''}
+        <div class="spacer"></div>
+        <span class="who"><i class="offline-dot ${navigator.onLine ? '' : 'off'}"></i>${esc(UI.user.name)}</span>
+        ${sh ? `<button class="nav-btn ${UI.screen === 'shift' ? 'active' : ''}" data-a="nav" data-v="shift">End shift</button>` : ''}
+        <button class="nav-btn" data-a="logout">Log out</button>
+      </div>`;
+    }
     const k = D.kitchen.filter((t) => t.status !== 'done').length;
     const nav = [
       ['register', 'Sale'],
@@ -146,10 +161,23 @@
   }
 
   function loginView() {
+    if (!UI.loginRole) {
+      return `<div class="login"><div class="login-box">
+        <h1>NomNom<span>Go</span></h1>
+        <div class="muted" style="margin:6px 0 18px">Who is logging in?</div>
+        <div class="role-pick">
+          <button data-a="login-role" data-v="cashier"><span class="ic">🧾</span>Cashier</button>
+          <button data-a="login-role" data-v="manager"><span class="ic">🔑</span>Owner / Manager</button>
+        </div>
+        <div class="muted" style="font-size:12px;margin-top:14px">Version ${APP_VERSION}</div>
+      </div></div>`;
+    }
     const dots = [0, 1, 2, 3].map((i) => `<i class="${i < UI.pin.length ? 'on' : ''}"></i>`).join('');
     const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
     return `<div class="login"><div class="login-box">
+      <button class="btn small ghost login-back" data-a="login-role" data-v="">‹ Back</button>
       <h1>NomNom<span>Go</span></h1>
+      <div style="font-weight:700;margin-top:4px">${UI.loginRole === 'manager' ? 'Owner / Manager login' : 'Cashier login'}</div>
       <div class="muted">Enter your 4-digit PIN</div>
       <div class="dots" id="dots">${dots}</div>
       <div class="pad">${keys.map((k) => `<button data-a="pin" data-v="${k}">${k}</button>`).join('')}</div>
@@ -288,7 +316,7 @@
     const o = D.orders.find((x) => x.id === id);
     if (!o) return;
     UI.ticket = JSON.parse(JSON.stringify({ id: o.id, no: o.no, type: o.type, table: o.table, customer: o.customer || '', lines: o.lines, discount: o.discount, payments: o.payments || [] }));
-    UI.screen = 'register';
+    UI.screen = 'register'; UI.modal = null; UI.cartOpen = true;
     render();
   }
 
@@ -529,6 +557,22 @@
   function shiftView() {
     const sh = openShift();
     const past = D.shifts.filter((s) => s.closedAt).slice(-10).reverse();
+    if (!isMgr()) {
+      if (!sh) {
+        return `<div class="page center-page"><div class="card start-card">
+          <h2 style="margin-top:0">Start shift</h2>
+          <p>Hi ${esc(UI.user.name)}! Count the petty cash in the drawer and enter it to start selling.</p>
+          <label class="f">Petty cash in drawer (change fund)<input id="start-cash" type="number" inputmode="decimal" step="0.01" min="0" placeholder="e.g. 2000"></label>
+          <button class="btn primary big" style="width:100%" data-a="open-shift">Start shift</button></div></div>`;
+      }
+      return `<div class="page center-page"><div class="card start-card">
+        <h2 style="margin-top:0">End shift</h2>
+        <p>Count <strong>all</strong> the cash in the drawer, including the petty cash, and enter the total.</p>
+        <label class="f">Cash in drawer<input id="count-cash" type="number" inputmode="decimal" step="0.01" min="0"></label>
+        <button class="btn primary big" style="width:100%" data-a="close-shift">End shift</button>
+        ${openOrders().length ? `<p class="muted">${openOrders().length} unpaid order(s) are still open. They stay open for the next shift.</p>` : ''}
+        <button class="btn ghost" style="width:100%;margin-top:8px" data-a="nav" data-v="register">Back to Sale</button></div></div>`;
+    }
     if (!sh) {
       return `<div class="page"><h2>Shift</h2>
         <div class="card" style="max-width:420px"><p>No shift is open. Count the petty cash in the drawer and open a shift to start the day.</p>
@@ -814,7 +858,7 @@
     const root = $('#modal-root');
     const m = UI.modal;
     if (!m) { root.innerHTML = ''; return; }
-    const views = { item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal, fixStart: (m) => modalShell('Correct petty cash', `<label class="f">Petty cash that was in the drawer when the shift opened<input id="fix-start-amt" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(m.amount)}"></label><p class="muted" style="font-size:13px">The change is recorded in the activity log.</p>`, '<button class="btn" data-a="close-modal">Cancel</button><button class="btn primary" data-a="fix-start-save">Save</button>'), shiftClosed: shiftClosedModal, mgrPin: mgrPinModal, refund: refundModal };
+    const views = { item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal, orders: ordersModal, fixStart: (m) => modalShell('Correct petty cash', `<label class="f">Petty cash that was in the drawer when the shift opened<input id="fix-start-amt" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(m.amount)}"></label><p class="muted" style="font-size:13px">The change is recorded in the activity log.</p>`, '<button class="btn" data-a="close-modal">Cancel</button><button class="btn primary" data-a="fix-start-save">Save</button>'), shiftClosed: shiftClosedModal, mgrPin: mgrPinModal, refund: refundModal };
     const body = views[m.type] ? views[m.type](m) : '';
     root.innerHTML = `<div class="backdrop" data-a="backdrop">${body}</div>`;
   }
@@ -992,6 +1036,18 @@
       `${p.id ? '<button class="btn danger" data-a="es-delete">Delete</button>' : ''}<span class="grow"></span><button class="btn primary" data-a="es-save">Save</button>`);
   }
 
+  function ordersModal() {
+    const unpaid = openOrders().sort((a, b) => a.createdAt - b.createdAt);
+    const serving = D.orders.filter((o) => o.table && o.status === 'paid' && cardUse(o.table) && cardUse(o.table).order.id === o.id);
+    const row = (o) => `<span class="grow"><strong>${o.table ? cardLabel(esc(o.table)) : orderNo(o)}</strong> <span class="muted">${o.table ? orderNo(o) + ' · ' : ''}${esc(o.type)} · ${fmtTime(o.createdAt)}</span></span><strong>${money(totalsOf(o).total)}</strong>`;
+    return modalShell('Orders', `
+      <h4 style="margin:0 0 8px">Not paid yet</h4>
+      ${unpaid.length ? unpaid.map((o) => `<button class="order-row" data-a="open-order" data-v="${o.id}">${row(o)}<span class="go">Open ›</span></button>`).join('') : '<p class="muted">No unpaid orders.</p>'}
+      ${serving.length ? `<h4 style="margin:16px 0 8px">Paid, waiting to be served</h4>
+      ${serving.map((o) => `<div class="order-row">${row(o)}<button class="btn small" data-a="free-card" data-v="${o.id}">Served, free card</button></div>`).join('')}` : ''}`,
+      '<button class="btn primary" data-a="close-modal">Close</button>');
+  }
+
   function shiftClosedModal(m) {
     const sh = D.shifts.find((x) => x.id === m.shiftId);
     if (!sh) return '';
@@ -1001,7 +1057,7 @@
         <div class="stat"><div class="k">Cash you counted</div><div class="v">${money(sh.countedCash)}</div></div>
         ${isMgr() ? `<div class="stat"><div class="k">Expected cash</div><div class="v">${money(sh.expectedCash)}</div></div>
         <div class="stat"><div class="k">${Math.abs(diff) < 0.005 ? 'Cash matches' : diff > 0 ? 'Over' : 'Short'}</div><div class="v">${money(Math.abs(diff))}</div></div>` : ''}
-      </div>${isMgr() ? '' : '<p class="muted">The manager will check the count against the sales.</p>'}`, '<button class="btn primary" data-a="close-modal">OK</button>');
+      </div>${isMgr() ? '' : '<p class="muted">The manager will check the count against the sales. Tap OK to log out.</p>'}`, '<button class="btn primary" data-a="shift-done">OK</button>');
   }
 
   function mgrPinModal(m) {
@@ -1071,14 +1127,18 @@
       else if (v === '⌫') UI.pin = UI.pin.slice(0, -1);
       else if (UI.pin.length < 4) UI.pin += v;
       if (UI.pin.length === 4) {
-        const who = D.staff.find((p) => p.pin === UI.pin);
+        const asMgr = UI.loginRole === 'manager';
+        const who = D.staff.find((p) => p.pin === UI.pin && (p.role === 'manager') === asMgr);
         UI.pin = '';
-        if (who) { UI.user = who; UI.screen = 'register'; }
+        if (who) { UI.user = who; UI.screen = asMgr || openShift() ? 'register' : 'shift'; UI.cartOpen = false; }
         else { render(); const d = $('#dots'); d.classList.add('shake'); return; }
       }
       render();
     },
-    logout() { UI.user = null; UI.modal = null; UI.override = null; render(); },
+    logout() { UI.user = null; UI.modal = null; UI.override = null; UI.loginRole = null; UI.pin = ''; render(); },
+    'login-role'(v) { UI.loginRole = v || null; UI.pin = ''; render(); },
+    'cashier-orders'() { UI.modal = { type: 'orders' }; render(); },
+    'shift-done'() { if (isMgr()) { UI.modal = null; render(); } else A.logout(); },
     nav(v) {
       if (UI.override && v !== 'receipts') UI.override = null;
       if (v === 'receipts' && !isMgr() && !UI.override) { UI.modal = { type: 'mgrPin', pin: '' }; return render(); }
@@ -1285,7 +1345,7 @@
       const v = parseFloat(raw);
       if (raw === '' || isNaN(v) || v < 0) return toast('Enter the petty cash in the drawer (type 0 if empty).');
       D.shifts.push({ id: uid('sh_'), openedAt: Date.now(), openedBy: UI.user.name, startCash: v, moves: [] });
-      persist(); render(); toast('Shift opened.');
+      UI.screen = 'register'; persist(); render(); toast('Shift started. Ready to sell.');
     },
     'fix-start'() {
       const sh = openShift(); if (!sh) return;

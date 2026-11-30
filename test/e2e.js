@@ -13,8 +13,12 @@ const path = require('path');
   await page.goto('file://' + path.resolve(__dirname, '../index.html'));
   const shotsDir = process.env.SHOTS;
   const shot = (n) => (shotsDir ? page.screenshot({ path: path.join(shotsDir, n + '.png') }) : null);
-  const click = (sel) => page.click(sel);
-  const pin = async (p) => { for (const d of p) await click(`[data-a=pin][data-v="${d}"]`); };
+  const click = (sel) => page.click(sel).catch((e) => { throw new Error(sel + ' @ ' + new Error().stack.split('\n')[2]); });
+  const pin = async (p) => {
+    if (await page.$('[data-a=login-back], .login-back')) await click('.login-back');
+    await click(`[data-a=login-role][data-v=${p === '1234' ? 'manager' : 'cashier'}]`);
+    for (const d of p) await click(`[data-a=pin][data-v="${d}"]`);
+  };
   const item = (name) => page.click(`.item:has(.name:text-is("${name}"))`);
 
   await shot('01-login');
@@ -132,7 +136,7 @@ const path = require('path');
   await click('[data-a=close-shift]');
   await page.waitForSelector('.modal:has-text("Shift closed")');
   if (!(await page.textContent('.modal')).includes('Cash matches')) throw new Error('manager should see cash matches');
-  await click('.modal [data-a=close-modal].btn.primary');
+  await click('.modal [data-a=shift-done]');
 
   // Partial return: 1 of the 2 Milkis on #001 (₱497 paid) -> ₱49 back by GCash
   await click('[data-a=nav][data-v=receipts]');
@@ -173,31 +177,24 @@ const path = require('path');
   if (!(await page.$('.opt:has-text("12pc")'))) throw new Error('imported variants missing');
   await click('[data-a=close-modal]');
   await click('[data-a=logout]');
+  // A cashier PIN is refused on the Owner login
+  await click('[data-a=login-role][data-v=manager]');
+  for (const d of '0000') await click(`[data-a=pin][data-v="${d}"]`);
+  if (await page.$('.topbar')) throw new Error('cashier PIN opened owner login');
+  await click('[data-a=login-role][data-v=""]');
+  // Cashier: Start shift comes first, then only Sale / Orders / End shift
   await pin('0000');
+  await page.waitForSelector('#start-cash');
+  await shot('10a-start-shift');
+  if (await page.$('[data-a=nav][data-v=reports]') || await page.$('[data-a=nav][data-v=tickets]') || await page.$('[data-a=nav][data-v=kitchen]') || await page.$('[data-a=nav][data-v=receipts]')) throw new Error('cashier sees other tabs');
+  await click('[data-a=open-shift]');
+  await page.waitForSelector('#start-cash'); // blank petty cash refused
+  await page.fill('#start-cash', '100');
+  await click('[data-a=open-shift]');
   await page.waitForSelector('.register');
-  if (await page.$('[data-a=nav][data-v=reports]')) throw new Error('cashier sees reports');
-  // Receipts need a manager PIN for cashiers
-  await click('[data-a=nav][data-v=receipts]');
-  await page.waitForSelector('[data-a=mpin]');
-  for (const d of '0000') await click(`[data-a=mpin][data-v="${d}"]`); // cashier PIN: refused
-  if (await page.$('tr[data-a=view-receipt]')) throw new Error('cashier PIN opened receipts');
-  for (const d of '1234') await click(`[data-a=mpin][data-v="${d}"]`);
-  await page.waitForSelector('tr[data-a=view-receipt]');
-  if (await page.$('#receipts-day')) throw new Error('override should be today only');
-  await shot('10b-override');
-  await click('[data-a=end-override]');
-  if (await page.$('tr[data-a=view-receipt]')) throw new Error('receipts should close');
-
-  // Cashier cannot charge without a shift; opens one and sees no running totals (blind count)
   await page.fill('#search', 'Cola');
   await item('Cola');
   await click('[data-a=type][data-v="Take out"]');
-  await click('[data-a=charge]');
-  await page.waitForSelector('#start-cash');
-  await page.fill('#start-cash', '100');
-  await click('[data-a=open-shift]');
-  if (await page.$('.stat')) throw new Error('cashier should not see shift totals');
-  await click('[data-a=nav][data-v=register]');
   await click('[data-a=charge]');
   await click('[data-a=pay-confirm]'); // exact cash 2.50
   await page.waitForSelector('.receipt');
@@ -214,15 +211,15 @@ const path = require('path');
   await item('Cola');
   await click('[data-a=type][data-v="Take out"]');
   await click('[data-a=save-ticket]');
-  await click('[data-a=nav][data-v=tickets]');
-  await click('tr[data-a=open-order]');
+  await click('[data-a=cashier-orders]');
+  await click('.modal [data-a=open-order]');
   await click('[data-a=ticket-more]');
   await click('[data-a=void-ticket]');
   await click('[data-a=confirm-yes]');
   for (const d of '1234') await click(`[data-a=mpin][data-v="${d}"]`);
-  await click('[data-a=nav][data-v=tickets]');
-  if (await page.$('tr[data-a=open-order]')) throw new Error('order should be voided');
-  await click('[data-a=nav][data-v=register]');
+  await click('[data-a=cashier-orders]');
+  if (await page.$('.modal [data-a=open-order]')) throw new Error('order should be voided');
+  await click('.modal [data-a=close-modal].btn.primary');
   // Blind close: counted ₱100 short of expected ₱102.50, cashier only sees sales
   await click('[data-a=nav][data-v=shift]');
   await page.fill('#count-cash', '100');
@@ -231,10 +228,10 @@ const path = require('path');
   const cm = await page.textContent('.modal');
   if (!cm.includes('₱2.50') || cm.includes('Short') || cm.includes('Expected')) throw new Error('cashier close view: ' + cm);
   await shot('11-cashier-close');
-  await click('.modal [data-a=close-modal].btn.primary');
+  await click('.modal [data-a=shift-done]');
+  await page.waitForSelector('[data-a=login-role]'); // logged out after closing
 
   // Manager sees the shortage and the cleared order
-  await click('[data-a=logout]');
   await pin('1234');
   await page.waitForSelector('.register');
   await click('[data-a=nav][data-v=reports]');
@@ -245,7 +242,7 @@ const path = require('path');
   await shot('12-activity');
   await click('[data-a=logout]');
   await pin('0000');
-  await page.waitForSelector('.register');
+  await page.waitForSelector('#start-cash');
 
   // Portrait tablet: no sideways scrolling
   await page.setViewportSize({ width: 820, height: 1180 });
@@ -255,4 +252,4 @@ const path = require('path');
   if (errors.length) throw new Error('console errors: ' + errors.join(' | '));
   console.log('E2E passed');
   await browser.close();
-})().catch((e) => { console.error('E2E FAILED:', e.message); process.exit(1); });
+})().catch((e) => { console.error('E2E FAILED:', e.message, e.stack.split('\n').find((l) => l.includes('e2e.js'))); process.exit(1); });
