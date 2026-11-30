@@ -94,4 +94,29 @@ t('Loyverse CSV import groups variants and modifiers', () => {
   assert.strictEqual(r.items[1].active, false);
   assert.deepStrictEqual(r.items[1].variants, [{ name: 'Regular', price: 2.5 }]);
 });
+const Printer = require('../js/printer.js');
+t('printer: peso sign and accents become plain text', () => {
+  assert.strictEqual(Printer.ascii('₱159.00 Jalapeño “hot”'), 'P159.00 Jalapeno "hot"');
+});
+t('printer: left/right columns fit 58mm (32 chars) and long names wrap', () => {
+  const d = new Printer.Doc(32);
+  d.b = [];
+  d.lr('1 x Cheesy spicy honey chicken with extra rice', 'P129.00');
+  const lines = Buffer.from(d.bytes()).toString('latin1').split('\n').filter(Boolean);
+  assert.ok(lines.length >= 2);
+  lines.forEach((l) => assert.ok(l.length <= 32, l));
+  assert.ok(lines[lines.length - 1].endsWith('P129.00'));
+  assert.strictEqual(lines[lines.length - 1].length, 32);
+});
+t('printer: 80mm is 48 columns; double width halves the line', () => {
+  assert.strictEqual(Printer.colsFor('80'), 48);
+  assert.strictEqual(Printer.colsFor(58), 32);
+  const d = new Printer.Doc(48); d.size(2, 2);
+  assert.strictEqual(d.width, 24);
+});
+t('printer: document starts with init and ends with cut', () => {
+  const b = new Printer.Doc(32).line('hi').cut().bytes();
+  assert.deepStrictEqual([...b.slice(0, 2)], [0x1b, 0x40]);
+  assert.deepStrictEqual([...b.slice(-3)], [0x1d, 0x56, 0x01]);
+});
 console.log(`\n${n} tests passed`);

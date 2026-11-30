@@ -43,3 +43,13 @@ node test/e2e.js      # full day in a tablet-sized browser (needs Playwright)
 - Syncing between several tablets (e.g. a separate kitchen tablet) and cloud backup. This needs a small backend.
 - Bluetooth/network receipt printer and cash drawer (v1 prints through the tablet's print dialog).
 - Integrated card terminal, loyalty points, ingredient stock tracking, online ordering.
+
+## Receipt printer
+
+Settings → Receipt printer. Pick how the printer is connected:
+
+- **Bluetooth printer, direct** (Android tablet, Chrome): turn the printer on, tap *Connect printer*, pick it from the list, then *Print test page*. Works with Bluetooth Low Energy (BLE) printers. After the app is reopened the first print asks for the printer again.
+- **RawBT app** (Android): install RawBT from the Play Store and pair the printer inside RawBT. Use this for Bluetooth Classic, USB-cable and Wi-Fi/LAN thermal printers, or if the direct option can't find the printer.
+- **Tablet print dialog**: iPad (AirPrint) or printers set up in Android's print service. Receipts only; no kitchen slips.
+
+Receipts and kitchen slips print as ESC/POS text (58 mm = 32 characters, 80 mm = 48). The peso sign prints as "P" because thermal printer fonts have no ₱.

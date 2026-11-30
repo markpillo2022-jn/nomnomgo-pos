@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '30 Nov 2026 · 8';
+  const APP_VERSION = '30 Nov 2026 · 9';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -270,10 +270,12 @@
     // Send any new lines to the kitchen.
     const unsent = t.lines.filter((l) => !l.sent);
     if (unsent.length && !opts.noKitchen) {
-      D.kitchen.push({
+      const k = {
         id: uid('k_'), orderId: o.id, no: o.no, type: t.type, table: t.table, customer: t.customer, createdAt: now, status: 'new',
         lines: unsent.map((l) => ({ qty: l.qty, name: l.name, variant: l.variant, mods: l.mods.map((m) => m.name), note: l.note, done: false })),
-      });
+      };
+      D.kitchen.push(k);
+      printKitchen(k);
       unsent.forEach((l) => (l.sent = true));
     }
     Object.assign(o, JSON.parse(JSON.stringify({ type: t.type, table: t.table, customer: t.customer, lines: t.lines, discount: t.discount, payments: t.payments })), { updatedAt: now });
@@ -302,6 +304,13 @@
     UI.ticket = newTicket();
     UI.modal = { type: 'receipt', orderId: o.id, justPaid: true };
     render();
+    const s = settings();
+    const cash = (o.payments || []).some((p) => /cash/i.test(p.method));
+    if (printMode() !== 'system' && (s.printReceiptAuto || (s.openDrawer && cash))) {
+      // When only the drawer should open, send just the drawer kick.
+      if (s.printReceiptAuto) sendToPrinter(receiptDoc(o, { drawer: s.openDrawer && cash }), 'Receipt');
+      else sendToPrinter(new Printer.Doc().drawer().bytes(), 'Cash drawer');
+    }
   }
 
   /* ----- Cards (order cards 1-30) ----- */
@@ -402,9 +411,97 @@
     </div>`;
   }
 
-  function printReceipt(o) {
-    $('#print-area').innerHTML = receiptHTML(o);
-    setTimeout(() => window.print(), 50);
+  /* ----- Printing ----- */
+  // printMode: 'system' = the tablet's own print dialog (AirPrint / Wi-Fi printers),
+  // 'bluetooth' = straight to a Bluetooth receipt printer (Chrome on Android), 'rawbt' = through the RawBT Android app.
+  const printMode = () => settings().printMode || 'system';
+  const lineName = (l) => `${l.name}${l.variant && l.variant !== 'Regular' ? ' (' + l.variant + ')' : ''}`;
+
+  function receiptDoc(o, opts = {}) {
+    const s = settings();
+    const tot = o.totals || totalsOf(o);
+    const change = (o.payments || []).reduce((a, p) => a + (p.change || 0), 0);
+    const d = new Printer.Doc(Printer.colsFor(s.paperWidth));
+    d.align('center').bold(true).size(2, 2).line(s.businessName).size(1, 1).bold(false);
+    if (s.address) d.line(s.address);
+    if (s.phone) d.line('Tel: ' + s.phone);
+    if (s.gstRegNo) d.line(`${s.taxIdLabel}: ${s.gstRegNo}`);
+    d.hr().bold(true).line(s.receiptTitle || 'ORDER SLIP').bold(false);
+    if (opts.reprint) d.line('*** REPRINT ***');
+    if (o.table) d.size(2, 2).bold(true).line('CARD ' + o.table).size(1, 1).bold(false);
+    d.align('left').lr('Order ' + orderNo(o), o.type).lr(fmtDateTime(o.paidAt || o.createdAt), o.paidBy || o.staffName || '');
+    if (o.customer) d.line('Customer: ' + o.customer);
+    d.hr();
+    o.lines.forEach((l) => {
+      d.lr(`${l.qty} x ${lineName(l)}`, money(Calc.fromCents(Calc.lineTotalCents(l))));
+      l.mods.forEach((m) => d.line(`   + ${m.name}${m.price ? ' ' + money(m.price) : ''}`));
+      if (l.note) d.line(`   "${l.note}"`);
+    });
+    d.hr().lr('Subtotal', money(tot.subtotal));
+    if (tot.vatExempt) d.lr(`${s.taxLabel} exempt (SC/PWD)`, '-' + money(tot.vatExempt));
+    if (tot.discount) d.lr(discountLabel(o), '-' + money(tot.discount));
+    if (o.discount && o.discount.kind === 'sc' && o.discount.idNo) d.line(`SC/PWD ID: ${o.discount.idNo} ${o.discount.name || ''}`);
+    if (tot.service) d.lr('Service charge', money(tot.service));
+    if (tot.gst && !tot.gstInclusive) d.lr(`${s.taxLabel} ${s.gstRate}%`, money(tot.gst));
+    d.bold(true).size(1, 2).lr('TOTAL', money(tot.total)).size(1, 1).bold(false);
+    if (tot.gst && tot.gstInclusive) d.lr(`Incl. ${s.taxLabel} ${s.gstRate}%`, money(tot.gst));
+    d.hr();
+    (o.payments || []).forEach((p) => d.lr(p.method, money(p.tendered || p.amount)));
+    if (change) d.lr('Change', money(change));
+    refundsOf(o).forEach((r) => {
+      d.hr().align('center').bold(true).line('*** REFUND ' + fmtDateTime(r.at) + ' ***').bold(false).align('left');
+      (r.items || []).forEach((x) => d.line(`${x.qty} x ${x.name}`));
+      d.lr(`Refunded (${r.method})`, '-' + money(r.amount));
+      if (r.reason) d.line('Reason: ' + r.reason);
+    });
+    d.hr().align('center').line(s.receiptFooter || '');
+    if (opts.drawer) d.drawer();
+    return d.cut().bytes();
+  }
+
+  function kitchenDoc(k) {
+    const d = new Printer.Doc(Printer.colsFor(settings().paperWidth));
+    d.align('center').bold(true).line('KITCHEN').size(2, 2).line(k.table ? 'CARD ' + k.table : 'ORDER ' + orderNo(k)).size(1, 1);
+    d.line(`${orderNo(k)} - ${k.type}`).bold(false).line(fmtDateTime(k.createdAt));
+    if (k.customer) d.line(k.customer);
+    d.align('left').hr();
+    k.lines.forEach((l) => {
+      d.bold(true).size(1, 2).line(`${l.qty} x ${lineName(l)}`).size(1, 1).bold(false);
+      (l.mods || []).forEach((m) => d.line('   + ' + m));
+      if (l.note) d.bold(true).line('   NOTE: ' + l.note).bold(false);
+    });
+    return d.hr().cut().bytes();
+  }
+
+  function sendToPrinter(bytes, what) {
+    return Printer.send(printMode(), bytes).catch((e) => {
+      if (e && e.name === 'NotFoundError') return toast('No printer chosen.');
+      toast(`${what} did not print: ${(e && e.message) || e}. Check the printer is on, then try again.`);
+    });
+  }
+
+  function printReceipt(o, opts = {}) {
+    if (printMode() === 'system') {
+      $('#print-area').innerHTML = receiptHTML(o);
+      setTimeout(() => window.print(), 50);
+      return;
+    }
+    sendToPrinter(receiptDoc(o, opts), 'Receipt');
+  }
+
+  // Kitchen slips only print on a receipt printer (the tablet's print dialog would pop up on every order).
+  function printKitchen(k) {
+    if (printMode() === 'system' || !settings().printKitchen) return;
+    sendToPrinter(kitchenDoc(k), 'Kitchen slip');
+  }
+
+  function testDoc() {
+    const s = settings();
+    const d = new Printer.Doc(Printer.colsFor(s.paperWidth));
+    d.align('center').bold(true).size(2, 2).line(s.businessName).size(1, 1).line('Printer test').bold(false).line(fmtDateTime(Date.now())).align('left').hr();
+    d.lr('1 x Sample item', money(129)).lr('Paper width', (s.paperWidth || '58') + 'mm').hr('=');
+    d.align('center').line('If this lines up, printing is ready.');
+    return d.cut().bytes();
   }
 
   /* ----- Shift / cash drawer ----- */
@@ -676,6 +773,22 @@
           ${fld('paynowName', 'Name shown to customer')}
           <p class="muted" style="font-size:13px">At checkout the tablet shows a PayNow QR with the exact amount. Staff confirm on your bank app that the money arrived before tapping “Received”.</p>
         </div>` : ''}
+        <div class="card"><h3 style="margin-top:0">Receipt printer</h3>
+          <label class="f">How the printer is connected<select data-set="printMode">
+            <option value="system" ${printMode() === 'system' ? 'selected' : ''}>Tablet print dialog (iPad AirPrint, Wi-Fi printers)</option>
+            <option value="bluetooth" ${printMode() === 'bluetooth' ? 'selected' : ''}>Bluetooth printer, direct (Chrome on Android)</option>
+            <option value="rawbt" ${printMode() === 'rawbt' ? 'selected' : ''}>RawBT app (Android: Bluetooth, USB or Wi-Fi printer)</option>
+          </select></label>
+          ${printMode() !== 'system' ? `<label class="f">Paper width<select data-set="paperWidth">
+            <option value="58" ${String(s.paperWidth || '58') === '58' ? 'selected' : ''}>58 mm (small roll)</option>
+            <option value="80" ${String(s.paperWidth) === '80' ? 'selected' : ''}>80 mm (wide roll)</option></select></label>
+          ${chk('printReceiptAuto', 'Print the receipt automatically after payment')}
+          ${chk('printKitchen', 'Print a kitchen slip when an order is sent to the kitchen')}
+          ${chk('openDrawer', 'Open the cash drawer on cash payments (drawer plugged into the printer)')}` : ''}
+          ${printMode() === 'bluetooth' ? `<p class="muted" style="font-size:13px">${Printer.btSupported() ? (Printer.isConnected() ? `Connected to <strong>${esc((Printer.saved() || {}).name || 'printer')}</strong>.` : (Printer.saved() ? `Last printer: <strong>${esc(Printer.saved().name)}</strong>. It reconnects on the first print.` : 'No printer connected yet.')) : 'This browser cannot use Bluetooth. Open the POS in Chrome on the Android tablet.'}</p>` : ''}
+          ${printMode() === 'rawbt' ? '<p class="muted" style="font-size:13px">Install the free <strong>RawBT</strong> app from the Play Store, pair the printer in RawBT once, then print a test page here.</p>' : ''}
+          <div class="row wrap">${printMode() === 'bluetooth' ? '<button class="btn primary" data-a="printer-connect">Connect printer</button>' : ''}<button class="btn" data-a="printer-test">Print test page</button></div>
+        </div>
         <div class="card"><h3 style="margin-top:0">Order cards &amp; dining options</h3>
           ${fld('cards', 'Number of order cards', 'number', 'inputmode="numeric"')}
           <label class="f">Dining options (comma separated)<input data-set="diningOptions" value="${esc(s.diningOptions.join(', '))}"></label>
@@ -1107,7 +1220,15 @@
       if (balanceOf(t) <= 0.0001) finishPayment();
       else { saveTicket({ noKitchen: true }); UI.modal = { type: 'pay', method: m.method, amount: '' }; render(); toast(`${money(applied)} received. ${money(balanceOf(t))} left to pay.`); }
     },
-    'print-receipt'(v) { const o = D.orders.find((x) => x.id === v); if (o) printReceipt(o); },
+    'print-receipt'(v) { const o = D.orders.find((x) => x.id === v); if (o) printReceipt(o, { reprint: !(UI.modal && UI.modal.justPaid) }); },
+    async 'printer-connect'() {
+      try { const name = await Printer.connect(true); toast(`Connected to ${name}.`); UI._keepScroll = true; render(); }
+      catch (e) { toast(e && e.name === 'NotFoundError' ? 'No printer chosen.' : `Could not connect: ${(e && e.message) || e}`); }
+    },
+    'printer-test'() {
+      if (printMode() === 'system') { $('#print-area').innerHTML = `<div class="receipt"><div class="c big">${esc(settings().businessName)}</div><div class="c">Printer test</div><hr><div class="c">If this prints, printing is ready.</div></div>`; setTimeout(() => window.print(), 50); return; }
+      sendToPrinter(testDoc(), 'Test page');
+    },
     refund(v) {
       const o = D.orders.find((x) => x.id === v);
       if (!o) return;
@@ -1405,7 +1526,7 @@
       if (k === 'paymentMethods' && !v.length) v = ['Cash'];
       if (k === 'diningOptions' && !v.length) v = ['Dine in', 'Takeaway'];
       D.settings[k] = v; persist(); toast('Saved.');
-      if (k === 'paymentMethods' || k === 'currency') { UI._keepScroll = true; render(); }
+      if (k === 'paymentMethods' || k === 'currency' || k === 'printMode') { UI._keepScroll = true; render(); }
       if (k === 'diningOptions') UI.ticket.type = v[0];
     } else if (el.id === 'pay-amt' && UI.modal && UI.modal.type === 'pay') {
       UI.modal.amount = el.value; if (UI.modal.method === 'PayNow') render();

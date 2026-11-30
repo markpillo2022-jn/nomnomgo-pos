@@ -9,7 +9,7 @@
     const menu = JSON.parse(JSON.stringify(root.DEFAULT_MENU || { categories: [], groups: [], items: [] }));
     const categories = menu.categories, items = menu.items, groups2 = menu.groups;
     return {
-      version: 3,
+      version: 4,
       settings: {
         businessName: 'NomNomGo',
         address: '',
@@ -33,6 +33,11 @@
         paynowValue: '',
         paynowName: 'NomNomGo',
         maxCashierDiscount: 10,
+        printMode: 'system',
+        paperWidth: '58',
+        printReceiptAuto: true,
+        printKitchen: true,
+        openDrawer: false,
       },
       staff: [
         { id: 's_owner', name: 'Owner', pin: '1234', role: 'manager' },
@@ -71,6 +76,11 @@
         }
         if (!d.settings.qrImages) d.settings.qrImages = {};
         if (d.version < 3) { d.settings.cards = 30; d.version = 3; } // tables replaced by order cards 1-30
+        if (d.version < 4) { // receipt printer settings
+          const fresh = defaultData().settings;
+          for (const k of ['printMode', 'paperWidth', 'printReceiptAuto', 'printKitchen', 'openDrawer']) if (d.settings[k] === undefined) d.settings[k] = fresh[k];
+          d.version = 4;
+        }
         return d;
       }
     } catch (e) { console.error('Could not load saved data', e); }
