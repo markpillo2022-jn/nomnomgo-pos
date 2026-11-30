@@ -57,8 +57,8 @@ const path = require('path');
   if (!(await page.$('#m-price'))) throw new Error('should require a price');
   await page.fill('#m-price', '159');
   await click('[data-a=m-add]');
-  if (await page.$('[data-a=pick-table]')) throw new Error('take out should not ask for a card');
-  await click('[data-a=charge]');
+  await click('[data-a=charge]'); // take out also gets a card now
+  await click('[data-a=set-table][data-v="8"]');
   await page.waitForSelector('.due');
   await shot('04-pay-cash');
   await click('[data-a=pay-quick][data-v="200"]');
@@ -92,8 +92,9 @@ const path = require('path');
 
   // Card 5 is paid but still preparing; card 3 is unpaid
   await click('[data-a=nav][data-v=tickets]');
-  if (!(await page.textContent('.card-tile.paid[data-v="5"]')).includes('preparing')) throw new Error('card 5 should be preparing');
+  if (!(await page.textContent('.card-tile.pending[data-v="5"]')).includes('to serve')) throw new Error('card 5 should be waiting to serve');
   if (!(await page.$('.card-tile.unpaid[data-v="3"]'))) throw new Error('card 3 should be not paid');
+  if (!(await page.textContent('.card-tile[data-v="8"]')).includes('Take out')) throw new Error('card 8 should be take out');
   await shot('05c-cards');
 
   // Kitchen
@@ -105,7 +106,14 @@ const path = require('path');
   await click('.kticket [data-a=k-done]');
   await click('.kticket [data-a=k-done]'); // all done: card 5 frees, card 3 stays (unpaid)
   await click('[data-a=nav][data-v=tickets]');
-  if (!(await page.textContent('.card-tile.paid[data-v="5"]')).includes('Paid ✓')) throw new Error('card 5 should be paid and done');
+  if (!(await page.$('.card-tile.pending[data-v="5"]'))) throw new Error('kitchen done should not complete the order');
+  await click('[data-a=table-tile][data-v="5"]');
+  await click('[data-a=free-card]');
+  await click('[data-a=table-tile][data-v="8"]');
+  await click('[data-a=free-card]');
+  if (!(await page.$('.card-tile.done.dine[data-v="5"]'))) throw new Error('card 5 should be completed (green)');
+  if (!(await page.$('.card-tile.done.take[data-v="8"]'))) throw new Error('card 8 should be completed (blue)');
+  await shot('05d-completed');
 
   // Settle table 3: GCash ₱200 + Card for the rest
   await click('[data-a=nav][data-v=tickets]');
@@ -196,6 +204,7 @@ const path = require('path');
   await item('Cola');
   await click('[data-a=type][data-v="Take out"]');
   await click('[data-a=charge]');
+  await click('[data-a=set-table][data-v="11"]');
   await click('[data-a=pay-confirm]'); // exact cash 2.50
   await page.waitForSelector('.paid-ok');
   if ((await page.textContent('.modal')).includes('2.50')) throw new Error('cashier should not see the order total after payment');
@@ -213,18 +222,19 @@ const path = require('path');
   await item('Cola');
   await click('[data-a=type][data-v="Take out"]');
   await click('[data-a=save-ticket]');
+  await click('[data-a=set-table][data-v="12"]');
   const savedNo = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('nomnomgo-pos-v1')); return d.orders.filter((o) => o.status === 'open').pop().no; });
   await click('[data-a=nav][data-v=tickets]');
   if (/₱/.test(await page.textContent('.page'))) throw new Error('cashier Orders page should show no amounts');
   await shot('10e-cashier-orders');
-  await click('.card-tile[data-a=open-order]');
+  await click('.card-tile.unpaid[data-v="12"]');
   await page.waitForSelector('.line');
   await click('[data-a=ticket-more]');
   await click('[data-a=void-ticket]');
   await click('[data-a=confirm-yes]');
   for (const d of '1234') await click(`[data-a=mpin][data-v="${d}"]`);
   await click('[data-a=nav][data-v=tickets]');
-  if (await page.$('.card-tile[data-a=open-order]')) throw new Error('order should be voided');
+  if (await page.$('.card-tile.unpaid[data-v="12"]')) throw new Error('order should be voided');
   await click('[data-a=nav][data-v=register]');
   // Blind close: counted ₱100 short of expected ₱102.50, cashier only sees sales
   await click('[data-a=nav][data-v=shift]');

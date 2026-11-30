@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 16';
+  const APP_VERSION = '1 Dec 2026 · 17';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -51,7 +51,7 @@
   function cardUse(card, exceptId) {
     if (!card) return null;
     const o = D.orders.find((x) => x.table === card && x.id !== exceptId && (x.status === 'open' ||
-      (x.status === 'paid' && D.kitchen.some((k) => k.orderId === x.id && k.status !== 'done'))));
+      (x.status === 'paid' && !x.servedAt && x.paidAt > Date.now() - 12 * 3600e3)));
     return o ? { order: o, state: o.status === 'open' ? 'unpaid' : 'preparing' } : null;
   }
   // Cards are reused during the day: the 2nd order on card 1 is "1B", the 3rd "1C", and so on.
@@ -68,8 +68,10 @@
     return card + (ROUND[i] !== undefined ? ROUND[i] : '+' + i);
   }
   const cardLabel = (c, o) => `Card ${cardTag(c, o)}`;
+  const mins = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+  const typeClass = (t) => (/dine/i.test(t) ? 'dine' : /take/i.test(t) ? 'take' : 'deliv');
   // Only dine-in orders get a card. Take out, delivery and quick walk-in sales are called by order number.
-  const needsCard = (t) => /dine/i.test(t.type);
+  const needsCard = () => true;
 
   function nextOrderNo() {
     const t = dayKey();
@@ -364,24 +366,31 @@
       const c = String(i + 1);
       const list = cardOrdersOn(c, today);
       const o = list[list.length - 1];
-      const state = !o ? 'free' : o.status === 'open' ? 'unpaid' : 'paid';
-      const u = cardUse(c);
-      const note = state === 'free' ? 'Free' : state === 'unpaid' ? 'Not paid' : u ? 'Paid · preparing' : 'Paid ✓';
-      return `<button class="card-tile ${state}" data-a="table-tile" data-v="${c}">
-        <div class="t">${esc(o ? cardTag(c, o) : c)}</div>
-        <div class="s">${note}</div>
-        ${mgr && o ? `<div class="m">${money(totalsOf(o).total)} · ${orderNo(o)}</div>` : ''}
+      if (!o) return `<button class="card-tile free" data-a="table-tile" data-v="${c}"><div class="lbl">&nbsp;</div><div class="t">${c}</div><div class="s">Free</div></button>`;
+      const unpaid = o.status === 'open';
+      const done = !!o.servedAt || !(o.status === 'open' || o.status === 'paid');
+      const cls = unpaid ? 'pending unpaid' : done ? 'done ' + typeClass(o.type) : 'pending';
+      const status = unpaid ? 'Not paid' : done ? `Completed ✓` : 'Paid · to serve';
+      return `<button class="card-tile ${cls}" data-a="table-tile" data-v="${c}">
+        <div class="lbl">${esc(o.type)}</div>
+        <div class="t">${esc(cardTag(c, o))}</div>
+        <div class="s">${status}</div>
+        <div class="times">${o.paidAt ? `Paid ${fmtTime(o.paidAt)}` : `Ordered ${fmtTime(o.createdAt)}`}${o.servedAt ? `<br>Served ${fmtTime(o.servedAt)}<br><strong>Took ${mins(o.servedAt - o.createdAt)}</strong>` : ''}</div>
+        ${mgr ? `<div class="m">${money(totalsOf(o).total)} · ${orderNo(o)}</div>` : ''}
       </button>`;
     }).join('');
     const noCard = openOrders().filter((o) => !o.table);
+    const served = D.orders.filter((o) => o.servedAt && dayKey(o.servedAt) === today);
+    const cnt = (re) => served.filter((o) => re.test(o.type)).length;
     return `<div class="page">
       <div class="row wrap" style="margin-bottom:10px"><h2 class="grow" style="margin:0">Orders</h2>
-        <span class="legend"><i class="free"></i>Free</span><span class="legend"><i class="unpaid"></i>Not paid</span><span class="legend"><i class="paid"></i>Paid</span></div>
+        <span class="legend"><i class="pending"></i>Waiting</span><span class="legend"><i class="dine"></i>Dine in done</span><span class="legend"><i class="take"></i>Take out done</span><span class="legend"><i class="free"></i>Free</span></div>
+      <div class="muted" style="margin:-4px 0 10px;font-weight:600">Served today: ${cnt(/dine/i)} dine in · ${cnt(/take/i)} take out${cnt(/deliv/i) ? ` · ${cnt(/deliv/i)} delivery` : ''}</div>
       <div class="card-grid">${tiles || '<div class="muted">Set the number of cards in Settings.</div>'}</div>
-      ${noCard.length ? `<h3 style="margin-top:22px">Take out &amp; delivery, not paid yet</h3><div class="card-grid">
-        ${noCard.map((o) => `<button class="card-tile unpaid" data-a="open-order" data-v="${o.id}"><div class="t">${orderNo(o)}</div><div class="s">${esc(o.type)} · not paid</div>${mgr ? `<div class="m">${money(totalsOf(o).total)}</div>` : ''}</button>`).join('')}
+      ${noCard.length ? `<h3 style="margin-top:22px">Older orders without a card, not paid yet</h3><div class="card-grid">
+        ${noCard.map((o) => `<button class="card-tile pending unpaid" data-a="open-order" data-v="${o.id}"><div class="lbl">${esc(o.type)}</div><div class="t">${orderNo(o)}</div><div class="s">Not paid</div></button>`).join('')}
       </div>` : ''}
-      <p class="muted" style="margin-top:16px">Tap an orange card to take payment. When card 30 is used, start again from card 1: the second round shows as 1B, 2B and so on.</p>
+      <p class="muted" style="margin-top:16px">Orange = waiting. Tap an orange card to take payment, or tap it when the food has been handed over to mark it <strong>Completed</strong>. When card 30 is used, start again from 1: the second round shows as 1B.</p>
     </div>`;
   }
 
@@ -715,9 +724,28 @@
       </div>
       ${barTable('Top items', d.byItem, { qty: true, limit: 30 })}
       ${barTable('Sales by hour', hourObj)}
+      ${serviceCard()}
       ${shiftCountsCard()}
       ${activityCard()}
     </div>`;
+  }
+
+  function serviceCard() {
+    const [a, b] = rangeBounds();
+    const list = D.orders.filter((o) => o.servedAt && o.servedAt >= a && o.servedAt < b).sort((x, y) => x.servedAt - y.servedAt);
+    const group = (re) => { const g = list.filter((o) => re.test(o.type)); const avg = g.length ? g.reduce((t, o) => t + (o.servedAt - o.createdAt), 0) / g.length : 0; return { n: g.length, avg }; };
+    const dine = group(/dine/i), take = group(/take/i), del = group(/deliv/i);
+    const waiting = D.orders.filter((o) => o.status === 'paid' && !o.servedAt && o.paidAt > Date.now() - 12 * 3600e3).length;
+    return `<div class="card"><h3 style="margin-top:0">Orders served &amp; serving time</h3>
+      <div class="grid-cards" style="margin-bottom:12px">
+        <div class="stat"><div class="k">Dine in served</div><div class="v">${dine.n}</div><div class="muted">avg ${mins(dine.avg)}</div></div>
+        <div class="stat"><div class="k">Take out served</div><div class="v">${take.n}</div><div class="muted">avg ${mins(take.avg)}</div></div>
+        ${del.n ? `<div class="stat"><div class="k">Delivery served</div><div class="v">${del.n}</div><div class="muted">avg ${mins(del.avg)}</div></div>` : ''}
+        <div class="stat"><div class="k">Paid, not marked completed</div><div class="v">${waiting}</div></div>
+      </div>
+      ${list.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Card</th><th>Order</th><th>Type</th><th>Ordered</th><th>Paid</th><th>Served</th><th class="num">Time taken</th></tr></thead><tbody>
+      ${list.slice().reverse().map((o) => `<tr><td><strong>${esc(cardTag(o.table, o) || '-')}</strong></td><td>${orderNo(o)}</td><td><span class="pill type-${typeClass(o.type)}">${esc(o.type)}</span></td><td>${fmtTime(o.createdAt)}</td><td>${o.paidAt ? fmtTime(o.paidAt) : '-'}</td><td>${fmtTime(o.servedAt)}</td><td class="num"><strong>${mins(o.servedAt - o.createdAt)}</strong></td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="muted">No orders marked completed in this period.</p>'}</div>`;
   }
 
   function shiftCountsCard() {
@@ -1012,7 +1040,7 @@
     return modalShell(m.justPaid ? `Paid ✓${change ? ` · Change ${money(change)}` : ''}` : `Receipt ${orderNo(o)}`,
       `<div style="background:#eee;padding:12px;border-radius:12px">${receiptHTML(o)}</div>`,
       `${!m.justPaid && (isMgr() || UI.override) && (o.status === 'paid' || o.status === 'part-refunded') ? '<button class="btn danger" data-a="refund" data-v="' + o.id + '">Return / refund</button>' : ''}<span class="grow"></span>
-       ${m.card ? `<button class="btn" data-a="free-card" data-v="${o.id}">Served, free card ${esc(m.card)}</button>` : ''}
+       ${m.card ? `<button class="btn ok" data-a="free-card" data-v="${o.id}">Completed ✓</button>` : ''}
        <button class="btn" data-a="print-receipt" data-v="${o.id}">Print receipt</button>
        <button class="btn primary" data-a="close-modal">${m.justPaid ? 'New sale' : 'Close'}</button>`);
   }
@@ -1068,8 +1096,9 @@
 
   function findModal(m) {
     if (m.paidCard) {
-      return modalShell(`Card ${esc(m.paidCard)}`, `<p style="font-size:18px">This order is <strong>paid</strong> and waiting to be served.</p><p class="muted">Tap the button once the food has been served, so the card can be used again.</p>`,
-        `<button class="btn" data-a="close-modal">Close</button><button class="btn primary" data-a="free-card" data-v="${m.orderId}">Served, free card ${esc(m.paidCard)}</button>`);
+      const o = D.orders.find((x) => x.id === m.orderId) || {};
+      return modalShell(`Card ${esc(m.paidCard)} · ${esc(o.type || '')}`, `<p style="font-size:18px">Paid at ${o.paidAt ? fmtTime(o.paidAt) : '-'}. Waiting ${mins(Date.now() - (o.createdAt || Date.now()))} so far.</p><p class="muted">Tap Completed once the food has been handed to the customer. The card can then be used again.</p>`,
+        `<button class="btn" data-a="close-modal">Not yet</button><button class="btn ok big" data-a="free-card" data-v="${m.orderId}">Completed ✓</button>`);
     }
     const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
     return modalShell('Find order', `
@@ -1393,14 +1422,18 @@
     'table-tile'(v) {
       const u = cardUse(v);
       if (u && u.state === 'unpaid') return loadOrder(u.order.id);
-      if (u && !isMgr()) { UI.modal = { type: 'find', paidCard: cardTag(v, u.order), orderId: u.order.id }; return render(); }
-      if (u) { UI.modal = { type: 'receipt', orderId: u.order.id, card: v }; return render(); }
+      if (u) { UI.modal = { type: 'find', paidCard: cardTag(v, u.order), orderId: u.order.id }; return render(); }
+      const last = cardOrdersOn(v, dayKey()).pop();
+      if (last && isMgr()) { UI.modal = { type: 'receipt', orderId: last.id }; return render(); }
       UI.ticket = newTicket({ table: v, type: settings().diningOptions.find((d) => /dine/i.test(d)) || 'Dine in' });
       UI.screen = 'register'; render();
     },
     'free-card'(v) {
+      const o = D.orders.find((x) => x.id === v);
+      if (o && !o.servedAt) { o.servedAt = Date.now(); o.servedBy = UI.user.name; }
       D.kitchen.forEach((k) => { if (k.orderId === v && k.status !== 'done') { k.status = 'done'; k.doneAt = Date.now(); } });
-      persist(); UI.modal = null; render(); toast('Card is free again.');
+      persist(); UI.modal = null; render();
+      toast(o ? `Card ${cardTag(o.table, o)} completed${o.servedAt ? ' in ' + mins(o.servedAt - o.createdAt) : ''}.` : 'Completed.');
     },
     'k-line'(v, el) { const k = D.kitchen.find((x) => x.id === v); if (k) { const l = k.lines[+el.dataset.i]; l.done = !l.done; persist(); UI._keepScroll = true; render(); } },
     'k-done'(v) { const k = D.kitchen.find((x) => x.id === v); if (k) { k.status = 'done'; k.doneAt = Date.now(); persist(); UI._keepScroll = true; render(); } },
