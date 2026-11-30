@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 14';
+  const APP_VERSION = '1 Dec 2026 · 15';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -135,7 +135,7 @@
       return `<div class="topbar cashier">
         <div class="logo">NomNom<span>Go</span></div>
         ${sh ? `<button class="nav-btn ${UI.screen === 'register' ? 'active' : ''}" data-a="nav" data-v="register">Sale</button>
-        <button class="nav-btn" data-a="cashier-orders">Orders${open ? `<span class="badge">${open}</span>` : ''}</button>` : ''}
+        <button class="nav-btn" data-a="cashier-orders">Find order</button>` : ''}
         <div class="spacer"></div>
         <span class="who"><i class="offline-dot ${navigator.onLine ? '' : 'off'}"></i>${esc(UI.user.name)}</span>
         ${sh ? `<button class="nav-btn ${UI.screen === 'shift' ? 'active' : ''}" data-a="nav" data-v="shift">End shift</button>` : ''}
@@ -858,7 +858,7 @@
     const root = $('#modal-root');
     const m = UI.modal;
     if (!m) { root.innerHTML = ''; return; }
-    const views = { item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal, orders: ordersModal, fixStart: (m) => modalShell('Correct petty cash', `<label class="f">Petty cash that was in the drawer when the shift opened<input id="fix-start-amt" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(m.amount)}"></label><p class="muted" style="font-size:13px">The change is recorded in the activity log.</p>`, '<button class="btn" data-a="close-modal">Cancel</button><button class="btn primary" data-a="fix-start-save">Save</button>'), shiftClosed: shiftClosedModal, mgrPin: mgrPinModal, refund: refundModal };
+    const views = { item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal, orders: ordersModal, find: findModal, fixStart: (m) => modalShell('Correct petty cash', `<label class="f">Petty cash that was in the drawer when the shift opened<input id="fix-start-amt" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(m.amount)}"></label><p class="muted" style="font-size:13px">The change is recorded in the activity log.</p>`, '<button class="btn" data-a="close-modal">Cancel</button><button class="btn primary" data-a="fix-start-save">Save</button>'), shiftClosed: shiftClosedModal, mgrPin: mgrPinModal, refund: refundModal };
     const body = views[m.type] ? views[m.type](m) : '';
     root.innerHTML = `<div class="backdrop" data-a="backdrop">${body}</div>`;
   }
@@ -979,6 +979,16 @@
     const o = D.orders.find((x) => x.id === m.orderId);
     if (!o) return '';
     const change = (o.payments || []).reduce((a, p) => a + (p.change || 0), 0);
+    if (!isMgr() && !UI.override) {
+      return modalShell('Payment successful ✓', `<div class="paid-ok">
+          <div class="tick">✓</div>
+          <div class="big-label">${o.table ? `Card ${esc(o.table)}` : `Order ${orderNo(o)}`}</div>
+          <div class="muted">${esc(o.type)} · paid by ${esc((o.payments || []).map((p) => p.method).join(' + '))}</div>
+          ${change ? `<div class="change">Give change: <strong>${money(change)}</strong></div>` : ''}
+        </div>`,
+        `<button class="btn" data-a="print-receipt" data-v="${o.id}">Print receipt</button><span class="grow"></span>
+         <button class="btn primary big" data-a="close-modal">New sale</button>`);
+    }
     return modalShell(m.justPaid ? `Paid ✓${change ? ` · Change ${money(change)}` : ''}` : `Receipt ${orderNo(o)}`,
       `<div style="background:#eee;padding:12px;border-radius:12px">${receiptHTML(o)}</div>`,
       `${!m.justPaid && (isMgr() || UI.override) && (o.status === 'paid' || o.status === 'part-refunded') ? '<button class="btn danger" data-a="refund" data-v="' + o.id + '">Return / refund</button>' : ''}<span class="grow"></span>
@@ -1034,6 +1044,20 @@
       <label class="f">4-digit PIN<input id="es-pin" inputmode="numeric" maxlength="4" value="${esc(p.pin)}"></label>
       <label class="f">Role<select id="es-role"><option value="cashier" ${p.role === 'cashier' ? 'selected' : ''}>Cashier: sell, open tickets, kitchen, shift</option><option value="manager" ${p.role === 'manager' ? 'selected' : ''}>Manager: everything incl. reports, menu, refunds</option></select></label>`,
       `${p.id ? '<button class="btn danger" data-a="es-delete">Delete</button>' : ''}<span class="grow"></span><button class="btn primary" data-a="es-save">Save</button>`);
+  }
+
+  function findModal(m) {
+    if (m.paidCard) {
+      return modalShell(`Card ${esc(m.paidCard)}`, `<p style="font-size:18px">This order is <strong>paid</strong> and waiting to be served.</p><p class="muted">Tap the button once the food has been served, so the card can be used again.</p>`,
+        `<button class="btn" data-a="close-modal">Close</button><button class="btn primary" data-a="free-card" data-v="${m.orderId}">Served, free card ${esc(m.paidCard)}</button>`);
+    }
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
+    return modalShell('Find order', `
+      <div class="seg" style="margin-bottom:12px"><button class="${m.kind === 'card' ? 'on' : ''}" data-a="find-kind" data-v="card">Card number</button><button class="${m.kind === 'order' ? 'on' : ''}" data-a="find-kind" data-v="order">Order number</button></div>
+      <div class="find-num">${m.num ? (m.kind === 'card' ? 'Card ' : '#') + esc(m.num) : `<span class="muted">${m.kind === 'card' ? 'Type the card number' : 'Type the order number'}</span>`}</div>
+      ${m.msg ? `<p class="find-msg">${esc(m.msg)}</p>` : ''}
+      <div class="pad find-pad">${keys.map((k) => `<button data-a="find-key" data-v="${k}">${k}</button>`).join('')}</div>`,
+      `<button class="btn" data-a="close-modal">Cancel</button><button class="btn primary big" data-a="find-go" ${m.num ? '' : 'disabled'}>Open order</button>`);
   }
 
   function ordersModal() {
@@ -1137,7 +1161,27 @@
     },
     logout() { UI.user = null; UI.modal = null; UI.override = null; UI.loginRole = null; UI.pin = ''; render(); },
     'login-role'(v) { UI.loginRole = v || null; UI.pin = ''; render(); },
-    'cashier-orders'() { UI.modal = { type: 'orders' }; render(); },
+    'cashier-orders'() { UI.modal = { type: 'find', kind: 'card', num: '' }; render(); },
+    'find-kind'(v) { UI.modal.kind = v; UI.modal.num = ''; UI.modal.msg = ''; render(); },
+    'find-key'(v) {
+      const m = UI.modal; m.msg = '';
+      if (v === 'C') m.num = ''; else if (v === '⌫') m.num = m.num.slice(0, -1); else if (m.num.length < 4) m.num += v;
+      render();
+    },
+    'find-go'() {
+      const m = UI.modal;
+      if (!m.num) return;
+      const n = String(parseInt(m.num, 10));
+      if (m.kind === 'card') {
+        const u = cardUse(n);
+        if (!u) { m.msg = `Card ${n} is free. No order is using it.`; return render(); }
+        if (u.state === 'unpaid') return loadOrder(u.order.id);
+        UI.modal = { type: 'find', kind: 'card', num: '', paidCard: n, orderId: u.order.id }; return render();
+      }
+      const o = D.orders.find((x) => x.no === +n && x.status === 'open');
+      if (!o) { m.msg = `No unpaid order #${n.padStart(3, '0')} today.`; return render(); }
+      loadOrder(o.id);
+    },
     'shift-done'() { if (isMgr()) { UI.modal = null; render(); } else A.logout(); },
     nav(v) {
       if (UI.override && v !== 'receipts') UI.override = null;
