@@ -313,3 +313,7 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
 .pill.type-take { background: #d0ebff; color: #1864ab; }
 .pill.type-deliv { background: #e5dbff; color: #5f3dc4; }
 @media (max-width: 760px) { .card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } .card-tile { min-height: 104px; padding: 8px 4px; } .card-tile .t { font-size: 24px; } .legend { margin-left: 0; margin-right: 8px; } }
+.card-tile .timer { margin-top: 4px; font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; color: #fff; background: #f08c00; border-radius: 10px; padding: 2px 10px; }
+.card-tile .timer.warn { background: #e8590c; }
+.card-tile .timer.late { background: var(--bad); animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: .65; } }

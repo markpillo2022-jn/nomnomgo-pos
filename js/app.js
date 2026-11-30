@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 17';
+  const APP_VERSION = '1 Dec 2026 · 18';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -69,6 +69,8 @@
   }
   const cardLabel = (c, o) => `Card ${cardTag(c, o)}`;
   const mins = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+  // Live waiting time, e.g. 4:07 or 1:02:30
+  const clock = (ms) => { const t = Math.max(0, Math.floor(ms / 1000)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, x = t % 60; return (h ? h + ':' + pad2(m) : m) + ':' + pad2(x); };
   const typeClass = (t) => (/dine/i.test(t) ? 'dine' : /take/i.test(t) ? 'take' : 'deliv');
   // Only dine-in orders get a card. Take out, delivery and quick walk-in sales are called by order number.
   const needsCard = () => true;
@@ -376,6 +378,7 @@
         <div class="t">${esc(cardTag(c, o))}</div>
         <div class="s">${status}</div>
         <div class="times">${o.paidAt ? `Paid ${fmtTime(o.paidAt)}` : `Ordered ${fmtTime(o.createdAt)}`}${o.servedAt ? `<br>Served ${fmtTime(o.servedAt)}<br><strong>Took ${mins(o.servedAt - o.createdAt)}</strong>` : ''}</div>
+        ${done ? '' : `<div class="timer" data-since="${o.createdAt}">${clock(Date.now() - o.createdAt)}</div>`}
         ${mgr ? `<div class="m">${money(totalsOf(o).total)} · ${orderNo(o)}</div>` : ''}
       </button>`;
     }).join('');
@@ -1761,6 +1764,15 @@
   });
   window.addEventListener('online', render);
   window.addEventListener('offline', render);
+  // Tick the waiting timers on the Orders page every second (no full redraw).
+  setInterval(() => {
+    document.querySelectorAll('.timer[data-since]').forEach((el) => {
+      const ms = Date.now() - +el.dataset.since;
+      el.textContent = clock(ms);
+      el.classList.toggle('warn', ms >= 10 * 60000 && ms < 20 * 60000);
+      el.classList.toggle('late', ms >= 20 * 60000);
+    });
+  }, 1000);
   setInterval(() => { if (UI.user && UI.screen === 'kitchen' && !UI.modal) { UI._keepScroll = true; render(); } }, 30000);
 
   // Expose for debugging / tests.
