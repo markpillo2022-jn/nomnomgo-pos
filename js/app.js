@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 24';
+  const APP_VERSION = '1 Dec 2026 · 25';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -240,30 +240,50 @@
     if (!t.lines.length) UI.cartOpen = false;
     const count = t.lines.reduce((n, l) => n + l.qty, 0);
     const shiftWarn = !openShift() ? `<div class="muted" style="font-size:13px">No shift open. <button class="btn small ghost" data-a="nav" data-v="shift">Open shift</button></div>` : '';
+    const inOrder = {};
+    for (const l of t.lines) inOrder[l.itemId] = (inOrder[l.itemId] || 0) + l.qty;
+    const cur = catById(UI.cat);
+    const searching = UI.searchOpen || q;
+    const due = t.payments.length ? balanceOf(t) : tot.total;
     return `<div class="register">
       <div class="menu-pane">
-        <div class="menu-top">
-          <input class="search" id="search" type="search" placeholder="🔍 Search items" value="${esc(UI.search)}" autocomplete="off">
-          <div class="cats">${D.categories.map((c) => `<button class="cat ${!q && UI.cat === c.id ? 'active' : ''}" style="--c:${esc(c.color)}" data-a="cat" data-v="${c.id}">${esc(c.name)}</button>`).join('')}</div>
+        <div class="order-type">
+          ${s.diningOptions.map((o) => `<button class="ot t-${typeClass(o)} ${t.type === o ? 'on' : ''}" data-a="type" data-v="${esc(o)}">${esc(o === 'Quick order' ? 'Quick' : o)}</button>`).join('')}
         </div>
-        <div class="items">
-          ${items.map((i) => {
-            const c = catById(i.catId);
-            const prices = i.variants.map((v) => v.price);
-            const min = Math.min(...prices), max = Math.max(...prices);
-            return `<button class="item ${i.soldOut ? 'soldout' : ''}" style="--c:${esc(c ? c.color : '#999')}" data-a="item" data-v="${i.id}">
-              <span class="name">${esc(i.name)}</span>
-              <span class="price">${i.variablePrice ? 'Enter price' : min === max ? money(min) : `${money(min)} – ${money(max)}`}</span>
-            </button>`;
-          }).join('') || `<div class="empty">No items${q ? ' match your search' : ' in this category'}.</div>`}
+        <div class="menu-body">
+          <div class="cat-rail">
+            <button class="rail-btn search-btn ${searching ? 'on' : ''}" data-a="search-toggle" aria-label="Search items">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+              <span>Search</span>
+            </button>
+            ${D.categories.map((c) => `<button class="rail-btn cat ${!searching && UI.cat === c.id ? 'active' : ''}" style="--c:${esc(c.color)}" data-a="cat" data-v="${c.id}"><i></i><span>${esc(shortCat(c.name))}</span></button>`).join('')}
+          </div>
+          <div class="item-pane">
+            ${searching ? `<div class="search-row"><input class="search" id="search" type="search" placeholder="Type an item name" value="${esc(UI.search)}" autocomplete="off"><button class="btn small ghost" data-a="search-toggle">Close</button></div>`
+              : `<div class="pane-head"><strong>${esc(cur ? cur.name : '')}</strong><span class="muted">${items.length} items</span></div>`}
+            <div class="items">
+              ${items.map((i) => {
+                const c = catById(i.catId);
+                const col = c ? c.color : '#868e96';
+                const prices = i.variants.map((v) => v.price);
+                const min = Math.min(...prices), max = Math.max(...prices);
+                const n = inOrder[i.id] || 0;
+                return `<button class="item ${i.soldOut ? 'soldout' : ''} ${n ? 'picked' : ''}" style="--c:${esc(col)};--fg:${inkOn(col)}" data-a="item" data-v="${i.id}">
+                  ${n ? `<span class="qty-badge">${n}</span>` : ''}
+                  <span class="name">${esc(i.name)}</span>
+                  <span class="price">${i.variablePrice ? 'Enter price' : min === max ? money(min) : `${money(min)}+`}</span>
+                </button>`;
+              }).join('') || `<div class="empty">No items${q ? ' match your search' : ' in this category'}.</div>`}
+            </div>
+          </div>
         </div>
       </div>
       <div class="cartbar ${t.lines.length ? '' : 'empty-cart'}">
-        <button class="cart-open" data-a="cart" ${t.lines.length ? '' : 'disabled'}>
-          <span class="count">${count}</span>
-          <span class="lbl">${t.lines.length ? `View order${t.table ? ` · ${cardLabel(esc(t.table), t)}` : ''}` : 'No items yet'}</span>
-          <span class="sum">${money(t.payments.length ? balanceOf(t) : tot.total)}</span>
-        </button>
+        ${t.lines.length ? `<div class="cart-sum">${t.table ? `<span class="chip">${cardLabel(esc(t.table), t)}</span>` : ''}<span class="txt">${esc(t.lines.map((l) => `${l.qty}× ${l.name}`).join(' · '))}</span></div>` : ''}
+        <div class="cart-btns">
+          <button class="cart-open" data-a="cart" ${t.lines.length ? '' : 'disabled'}>Order <span class="count">${count}</span></button>
+          <button class="pay-btn" data-a="pay-now" ${t.lines.length ? '' : 'disabled'}><span>PAY</span><span>${money(due)}</span></button>
+        </div>
       </div>
       <div class="ticket ${UI.cartOpen ? 'open' : ''}">
         <div class="ticket-head">
@@ -271,7 +291,7 @@
           <div class="row"><strong class="grow">${t.id ? `Ticket ${orderNo(t)}` : 'New ticket'}${t.table ? ` · ${cardLabel(esc(t.table), t)}` : ''}</strong>
             ${t.customer ? `<span class="muted">${esc(t.customer)}</span>` : ''}
             <button class="btn small ghost" data-a="ticket-more">⋯</button></div>
-          <div class="seg">${s.diningOptions.map((o) => `<button class="${t.type === o ? 'on' : ''}" data-a="type" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>
+          <div class="muted" style="font-size:13px">${esc(t.type)}</div>
           ${needsCard(t) ? `<button class="btn small ${t.table ? 'ghost' : 'primary'}" data-a="pick-table">${t.table ? `${cardLabel(esc(t.table), t)} (change)` : 'Choose card no.'}</button>` : ''}
           ${shiftWarn}
         </div>
@@ -298,6 +318,17 @@
         </div>
       </div>
     </div>`;
+  }
+
+  const SHORT_CAT = { 'Chicken & Meals': 'Chicken', 'Ramen & Noodles': 'Ramen', 'Mac & Cheese': 'Mac & Cheese', 'Street Food & Sides': 'Street food', 'Snacks & Sweets': 'Snacks', 'Kimchi & Grocery': 'Grocery', 'Add-ons & Extras': 'Add-ons' };
+  const shortCat = (n) => SHORT_CAT[n] || n;
+  // Readable text on a coloured button: dark ink on light colours, white on dark ones.
+  function inkOn(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
+    if (!m) return '#fff';
+    const v = parseInt(m[1], 16), ch = [v >> 16, (v >> 8) & 255, v & 255].map((x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+    const L = 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+    return L > 0.22 ? '#1f1a17' : '#fff';
   }
 
   const lineSummary = (lines) => lines.map((l) => `${l.qty}x ${l.name}`).join(', ');
@@ -1348,7 +1379,14 @@
       render();
     },
     'end-override'() { UI.override = null; UI.screen = 'register'; UI.modal = null; render(); },
-    cat(v) { UI.cat = v; UI.search = ''; render(); },
+    cat(v) { UI.cat = v; UI.search = ''; UI.searchOpen = false; render(); },
+    'pay-now'() { A.charge(); },
+    'search-toggle'() {
+      UI.searchOpen = !(UI.searchOpen || UI.search.trim());
+      UI.search = '';
+      render();
+      if (UI.searchOpen) { const s = $('#search'); if (s) s.focus(); }
+    },
     item(v) { tapItem(v); },
     cart() { UI.cartOpen = true; render(); },
     'cart-close'() { UI.cartOpen = false; render(); },

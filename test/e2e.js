@@ -206,6 +206,7 @@ const path = require('path');
   await page.fill('#start-cash', '100');
   await click('[data-a=open-shift]');
   await page.waitForSelector('.register');
+  await click('[data-a=search-toggle]');
   await page.fill('#search', 'Cola');
   await item('Cola');
   await click('[data-a=type][data-v="Take out"]');
