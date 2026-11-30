@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 26';
+  const APP_VERSION = '1 Dec 2026 · 27';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -121,13 +121,32 @@
 
   // Stay signed in until the person taps Log out: survives the back button, switching apps,
   // the phone closing the app in the background, and reloads. The unsaved order is kept too.
-  // Owner/manager sessions still lock after 15 minutes without use, so the tablet is not left open as owner.
+  // Owner/manager is stricter: locks the moment the app is hidden or closed, and after 1 minute without a touch.
+  // Unlocking with the PIN returns to the same screen.
   const SESSION_KEY = 'nomnomgo-session';
-  const MGR_IDLE_MS = 15 * 60 * 1000;
+  const MGR_IDLE_MS = 60 * 1000;
+  let lastTouch = Date.now();
+  function lockOwner() {
+    if (!isMgr() || UI.locked) return;
+    UI.locked = true; UI.pin = '';
+    render();
+  }
+  function lockView() {
+    const dots = [0, 1, 2, 3].map((i) => `<i class="${i < UI.pin.length ? 'on' : ''}"></i>`).join('');
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
+    return `<div class="login"><div class="login-box">
+      <h1>NomNom<span>Go</span></h1>
+      <div style="font-weight:700;margin-top:4px">🔒 Locked · ${esc(UI.user.name)}</div>
+      <div class="muted">Enter your PIN to continue where you left off</div>
+      <div class="dots" id="dots">${dots}</div>
+      <div class="pad">${keys.map((k) => `<button data-a="unlock-pin" data-v="${k}">${k}</button>`).join('')}</div>
+      <button class="btn ghost" style="margin-top:14px" data-a="logout">Switch user</button>
+    </div></div>`;
+  }
   function saveSession() {
     try {
       if (!UI.user) { localStorage.removeItem(SESSION_KEY); return; }
-      localStorage.setItem(SESSION_KEY, JSON.stringify({ userId: UI.user.id, screen: UI.screen, cat: UI.cat, ticket: UI.ticket, at: Date.now() }));
+      localStorage.setItem(SESSION_KEY, JSON.stringify({ userId: UI.user.id, screen: UI.screen, cat: UI.cat, ticket: UI.ticket, receiptsDay: UI.receiptsDay, report: UI.report, itemsTab: UI.itemsTab, at: Date.now() }));
     } catch (e) { /* storage full or blocked: nothing to do */ }
   }
   function restoreSession() {
@@ -136,8 +155,9 @@
       if (!s) return;
       const who = D.staff.find((p) => p.id === s.userId && p.active !== false);
       if (!who) return localStorage.removeItem(SESSION_KEY);
-      if (who.role === 'manager' && Date.now() - (s.at || 0) > MGR_IDLE_MS) return localStorage.removeItem(SESSION_KEY);
       UI.user = who;
+      if (who.role === 'manager') UI.locked = true; // app was closed: owner must enter the PIN again
+      ['receiptsDay', 'report', 'itemsTab'].forEach((k) => { if (s[k]) UI[k] = s[k]; });
       UI.screen = s.screen || 'register';
       if (s.cat && catById(s.cat)) UI.cat = s.cat;
       if (s.ticket && Array.isArray(s.ticket.lines)) UI.ticket = s.ticket;
@@ -171,6 +191,7 @@
   function renderNow() {
     const app = $('#app');
     if (!UI.user) { app.innerHTML = loginView(); renderModal(); return; }
+    if (UI.locked) { app.innerHTML = lockView(); $('#modal-root').innerHTML = ''; return; }
     const screens = { register: registerView, tickets: ticketsView, kitchen: kitchenView, receipts: receiptsView, shift: shiftView, reports: reportsView, items: itemsView, settings: settingsView };
     if (UI.override && Date.now() > UI.override.until) UI.override = null;
     if (isKitchen()) UI.screen = 'kitchen';
@@ -1353,7 +1374,19 @@
       }
       render();
     },
-    logout() { UI.user = null; UI.modal = null; UI.override = null; UI.loginRole = null; UI.pin = ''; render(); },
+    logout() { UI.locked = false; UI.user = null; UI.modal = null; UI.override = null; UI.loginRole = null; UI.pin = ''; render(); },
+    'unlock-pin'(v) {
+      if (v === 'C') UI.pin = '';
+      else if (v === '⌫') UI.pin = UI.pin.slice(0, -1);
+      else if (UI.pin.length < 4) UI.pin += v;
+      if (UI.pin.length === 4) {
+        const ok = UI.user && UI.pin === UI.user.pin;
+        UI.pin = '';
+        if (!ok) { render(); const d = $('#dots'); if (d) d.classList.add('shake'); return; }
+        UI.locked = false; lastTouch = Date.now();
+      }
+      render();
+    },
     'login-role'(v) { UI.loginRole = v || null; UI.pin = ''; render(); },
     'cashier-orders'() { UI.modal = { type: 'find', kind: 'card', num: '' }; render(); },
     'find-kind'(v) { UI.modal.kind = v; UI.modal.num = ''; UI.modal.msg = ''; render(); },
@@ -1935,12 +1968,17 @@
     UI._keepScroll = true; render();
   }
   restoreSession();
+  ['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, () => { lastTouch = Date.now(); }, true));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) lockOwner(); });
+  window.addEventListener('pagehide', lockOwner);
+  setInterval(() => { if (isMgr() && !UI.locked && Date.now() - lastTouch > MGR_IDLE_MS) lockOwner(); }, 5000);
   // Android back button: close the open popup or order sheet instead of leaving the app.
   try {
     history.replaceState({ nng: 'base' }, '');
     history.pushState({ nng: 'app' }, '');
     window.addEventListener('popstate', () => {
-      if (UI.modal) { UI.modal = null; render(); }
+      if (UI.locked) { /* stay on the lock screen */ }
+      else if (UI.modal) { UI.modal = null; render(); }
       else if (UI.cartOpen) { UI.cartOpen = false; render(); }
       else if (UI.user && !isMgr() && UI.screen !== 'register' && !isKitchen() && openShift()) { UI.screen = 'register'; render(); }
       history.pushState({ nng: 'app' }, '');
