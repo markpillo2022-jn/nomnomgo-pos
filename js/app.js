@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 31';
+  const APP_VERSION = '1 Dec 2026 · 32';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -1003,6 +1003,7 @@
       <label class="f">Firebase config (leave empty to use the shop's project)<textarea id="sync-cfg" rows="5" placeholder="const firebaseConfig = { apiKey: ..., projectId: ... };"></textarea></label></details>
       <div class="two"><label class="f">Shop login email<input id="sync-email" type="email" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="nomnomgo.shop@gmail.com" value="${esc(c ? c.email : '')}"></label>
       <label class="f">Shop login password<input id="sync-pass" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off"></label></div>
+      <label class="chk" style="margin:-4px 0 8px"><input type="checkbox" id="sync-show" onchange="document.getElementById('sync-pass').type=this.checked?'text':'password'"> Show password</label>
       ${st.status === 'error' ? `<p style="color:var(--bad)"><strong>Not connected:</strong> ${esc(st.message)}</p>` : ''}
       <button class="btn primary" data-a="sync-connect">Connect this device</button></div>`;
   }
