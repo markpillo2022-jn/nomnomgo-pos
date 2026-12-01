@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 42';
+  const APP_VERSION = '2 Dec 2026 · 43';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   const uid = Store.uid;
@@ -1458,7 +1458,13 @@
       }
       render();
     },
-    'login-role'(v) { UI.loginRole = v || null; UI.pin = ''; render(); },
+    'login-role'(v) {
+      UI.loginRole = v || null; UI.pin = '';
+      // The kitchen screen shows no money, so the kitchen phone logs in without a PIN (Mark's choice).
+      const cook = v === 'kitchen' && D.staff.find((p) => p.role === 'kitchen');
+      if (cook) { UI.user = cook; UI.cartOpen = false; UI.screen = 'kitchen'; unlockSound(); keepAwake(); }
+      render();
+    },
     'cashier-orders'() { UI.modal = { type: 'find', kind: 'card', num: '' }; render(); },
     'find-kind'(v) { UI.modal.kind = v; UI.modal.num = ''; UI.modal.msg = ''; render(); },
     'find-key'(v) {

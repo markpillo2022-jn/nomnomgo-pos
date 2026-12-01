@@ -66,7 +66,7 @@ const fs = require('fs');
   if (name !== 'Seoul-full Bites') fail('new device should take the cloud settings, got ' + name);
   if (cloud.get('shops/main/meta/settings').businessName !== 'Seoul-full Bites') fail('new device overwrote the cloud settings');
   await phone.click('[data-a=logout]');
-  await login(phone, 'kitchen', '5555');
+  await login(phone, 'kitchen', ''); // kitchen logs in without a PIN
   await phone.waitForSelector('.ktabs');
 
   // Cashier on the tablet sells a dine-in order on card 4 -> appears on the phone as NEW.
