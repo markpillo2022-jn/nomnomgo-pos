@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 32';
+  const APP_VERSION = '1 Dec 2026 · 33';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -1001,8 +1001,8 @@
       <p class="muted" style="font-size:13px">Connect the cashier tablet, the kitchen phone and your own phone so orders appear on every device. Do this once on each device: enter the shop login and tap Connect.</p>
       <details style="margin-bottom:8px"><summary class="muted" style="font-size:13px">Advanced: use a different Firebase project</summary>
       <label class="f">Firebase config (leave empty to use the shop's project)<textarea id="sync-cfg" rows="5" placeholder="const firebaseConfig = { apiKey: ..., projectId: ... };"></textarea></label></details>
-      <div class="two"><label class="f">Shop login email<input id="sync-email" type="email" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="nomnomgo.shop@gmail.com" value="${esc(c ? c.email : '')}"></label>
-      <label class="f">Shop login password<input id="sync-pass" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off"></label></div>
+      <div class="two"><label class="f">Shop login email<input id="sync-email" type="email" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="nomnomgo.shop@gmail.com" value="${esc((UI.syncDraft || {})['sync-email'] || (c ? c.email : ''))}"></label>
+      <label class="f">Shop login password<input id="sync-pass" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" value="${esc((UI.syncDraft || {})['sync-pass'] || '')}"></label></div>
       <label class="chk" style="margin:-4px 0 8px"><input type="checkbox" id="sync-show" onchange="document.getElementById('sync-pass').type=this.checked?'text':'password'"> Show password</label>
       ${st.status === 'error' ? `<p style="color:var(--bad)"><strong>Not connected:</strong> ${esc(st.message)}</p>` : ''}
       <button class="btn primary" data-a="sync-connect">Connect this device</button></div>`;
@@ -1795,9 +1795,12 @@
       if (!cfgText.trim()) firebase = Sync.SHOP_FIREBASE;
       else { try { firebase = Sync.parseConfig(cfgText); } catch (e) { return toast(e.message); } }
       // Phones often add a space, a capital letter or an invisible character to emails: clean them out.
-      const email = $('#sync-email').value.replace(/[\s\u00A0\u200B-\u200D\uFEFF]/g, '').toLowerCase();
-      const password = $('#sync-pass').value;
-      if (!email || !password) return toast('Enter the shop login email and password.');
+      const draft = UI.syncDraft || {};
+      const email = ($('#sync-email').value || draft['sync-email'] || '').replace(/[\s\u00A0\u200B-\u200D\uFEFF]/g, '').toLowerCase();
+      const password = $('#sync-pass').value || draft['sync-pass'] || '';
+      if (!email) return toast('Type the shop login email (nomnomgo.shop@gmail.com).');
+      if (!password) return toast('The password box is empty. Type the shop password (the one you set in Firebase).');
+      UI.syncDraft = null;
       if (!/^[^@]+@[^@]+\.[a-z]{2,}$/.test(email)) return toast(`"${email}" is not a full email. It should look like nomnomgo.shop@gmail.com`);
       Sync.stop();
       Sync.setConfig({ firebase, email, password });
@@ -1921,6 +1924,8 @@
 
   document.addEventListener('input', (ev) => {
     const el = ev.target;
+    // Keep what is typed in the sync form if the screen redraws (owner lock, sync status, switching apps).
+    if (el.id === 'sync-email' || el.id === 'sync-pass') { UI.syncDraft = UI.syncDraft || {}; UI.syncDraft[el.id] = el.value; }
     if (el.id === 'search') {
       UI.search = el.value;
       const pos = el.selectionStart;
