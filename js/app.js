@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 34';
+  const APP_VERSION = '1 Dec 2026 · 35';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -1013,7 +1013,8 @@
     const fld = (key, label, type = 'text', extra = '') => `<label class="f">${label}<input data-set="${key}" type="${type}" value="${esc(s[key])}" ${extra}></label>`;
     const chk = (key, label) => `<label class="chk"><input type="checkbox" data-set="${key}" ${s[key] ? 'checked' : ''}> ${label}</label>`;
     return `<div class="page">
-      <h2>Settings</h2>
+      <div class="row wrap" style="align-items:center;gap:10px"><h2 class="grow" style="margin:0">Settings</h2>
+        <button class="btn danger" data-a="clear-sales">🗑 Clear all history</button></div>
       <div class="two">
         <div class="card"><h3 style="margin-top:0">Business &amp; receipt</h3>
           ${fld('businessName', 'Business name')}
