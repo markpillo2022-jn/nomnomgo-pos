@@ -89,6 +89,13 @@ const path = require('path');
   if (!(await page.$('.card-tile.unpaid[data-v="1"]'))) throw new Error('card 1 should be not paid');
   if (!(await page.textContent('.card-tile[data-v="2"]')).includes('Take out')) throw new Error('card 2 should be take out');
   await shot('05c-cards');
+  // Tapping a card number shows the items, no prices; the tile itself still opens payment/complete
+  await click('.card-tile[data-v="1"] [data-a=card-items]');
+  await page.waitForSelector('.ci-list');
+  const ci = await page.textContent('.modal');
+  if (!ci.includes('Bucket Chicken') || !ci.includes('2×') || /₱/.test(ci)) throw new Error('card items popup wrong: ' + ci);
+  await shot('05e-card-items');
+  await click('.modal footer [data-a=close-modal]');
 
   // Kitchen
   await click('[data-a=nav][data-v=kitchen]');

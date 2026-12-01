@@ -418,3 +418,13 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
 
 .card-next { background: var(--bg); border-radius: 10px; padding: 8px 12px; font-size: 15px; }
 .card-next strong { font-size: 18px; }
+
+.card-tile .t-num { display: inline-block; padding: 0 10px; border-radius: 10px; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; cursor: pointer; }
+.card-tile .t-num:active { background: rgba(0,0,0,.12); }
+.ci-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.ci-list { display: flex; flex-direction: column; }
+.ci-line { display: flex; gap: 12px; padding: 10px 2px; border-bottom: 1px solid var(--line); font-size: 18px; }
+.ci-line:last-child { border-bottom: 0; }
+.ci-qty { font-weight: 800; min-width: 36px; }
+.ci-name { display: flex; flex-direction: column; font-weight: 600; }
+.ci-mods { font-size: 14px; font-weight: 500; color: var(--muted); }

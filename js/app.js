@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 28';
+  const APP_VERSION = '1 Dec 2026 · 29';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -503,7 +503,7 @@
       const unpaid = o.status === 'open';
       return `<button class="card-tile quick-tile ${unpaid ? 'pending unpaid' : 'done quick'}" ${unpaid ? `data-a="open-order" data-v="${o.id}"` : ''}>
         <div class="lbl">Quick order</div>
-        <div class="t">${quickNo(o)}</div>
+        <div class="t"><span class="t-num" data-a="card-items" data-v="${o.id}" role="button" aria-label="Show items">${quickNo(o)}</span></div>
         <div class="s">${unpaid ? 'Not paid' : 'Completed ✓'}</div>
         <div class="times">${o.paidAt ? `Paid ${fmtTime(o.paidAt)}` : `Ordered ${fmtTime(o.createdAt)}`}</div>
         ${mgr ? `<div class="m">${money(totalsOf(o).total)}</div>` : ''}
@@ -523,7 +523,7 @@
       const status = unpaid ? 'Not paid' : done ? `Completed ✓` : kt ? `Kitchen: ${K_STEPS[kt.status || 'new']}` : 'Paid · to serve';
       return `<button class="card-tile ${cls}" data-a="table-tile" data-v="${c}">
         <div class="lbl">${esc(o.type)}</div>
-        <div class="t">${esc(cardTag(c, o))}</div>
+        <div class="t"><span class="t-num" data-a="card-items" data-v="${o.id}" role="button" aria-label="Show items">${esc(cardTag(c, o))}</span></div>
         <div class="s">${status}</div>
         <div class="times">${o.paidAt ? `Paid ${fmtTime(o.paidAt)}` : `Ordered ${fmtTime(o.createdAt)}`}${o.servedAt ? `<br>Served ${fmtTime(o.servedAt)}<br><strong>Took ${mins(o.servedAt - o.createdAt)}</strong>` : ''}</div>
         ${done ? '' : `<div class="timer" data-since="${o.createdAt}">${clock(Date.now() - o.createdAt)}</div>`}
@@ -539,9 +539,9 @@
       <div class="muted" style="margin:-4px 0 10px;font-weight:600">Served today: ${cnt(/dine/i)} dine in · ${cnt(/take/i)} take out · ${cnt(/quick/i)} quick · ${cnt(/deliv/i)} delivery</div>
       <div class="card-grid">${tiles || '<div class="muted">Set the number of cards in Settings.</div>'}</div>
       ${noCard.length ? `<h3 style="margin-top:22px">Older orders without a card, not paid yet</h3><div class="card-grid">
-        ${noCard.map((o) => `<button class="card-tile pending unpaid" data-a="open-order" data-v="${o.id}"><div class="lbl">${esc(o.type)}</div><div class="t">${orderNo(o)}</div><div class="s">Not paid</div></button>`).join('')}
+        ${noCard.map((o) => `<button class="card-tile pending unpaid" data-a="open-order" data-v="${o.id}"><div class="lbl">${esc(o.type)}</div><div class="t"><span class="t-num" data-a="card-items" data-v="${o.id}" role="button" aria-label="Show items">${orderNo(o)}</span></div><div class="s">Not paid</div></button>`).join('')}
       </div>` : ''}
-      <p class="muted" style="margin-top:16px">Orange = waiting. Tap an orange card to take payment, or tap it when the food has been handed over to mark it <strong>Completed</strong>. When card 30 is used, start again from 1: the second round shows as 1B.</p>
+      <p class="muted" style="margin-top:16px">Orange = waiting. Tap an orange card to take payment, or tap it when the food has been handed over to mark it <strong>Completed</strong>. When card 30 is used, start again from 1: the second round shows as 1B. Tap the underlined number to see what is in the order.</p>
     </div>`;
   }
 
@@ -1087,9 +1087,22 @@
     const root = $('#modal-root');
     const m = UI.modal;
     if (!m) { root.innerHTML = ''; return; }
-    const views = { item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal, orders: ordersModal, find: findModal, fixStart: (m) => modalShell('Correct petty cash', `<label class="f">Petty cash that was in the drawer when the shift opened<input id="fix-start-amt" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(m.amount)}"></label><p class="muted" style="font-size:13px">The change is recorded in the activity log.</p>`, '<button class="btn" data-a="close-modal">Cancel</button><button class="btn primary" data-a="fix-start-save">Save</button>'), shiftClosed: shiftClosedModal, mgrPin: mgrPinModal, refund: refundModal };
+    const views = { cardItems: cardItemsModal, item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal, orders: ordersModal, find: findModal, fixStart: (m) => modalShell('Correct petty cash', `<label class="f">Petty cash that was in the drawer when the shift opened<input id="fix-start-amt" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(m.amount)}"></label><p class="muted" style="font-size:13px">The change is recorded in the activity log.</p>`, '<button class="btn" data-a="close-modal">Cancel</button><button class="btn primary" data-a="fix-start-save">Save</button>'), shiftClosed: shiftClosedModal, mgrPin: mgrPinModal, refund: refundModal };
     const body = views[m.type] ? views[m.type](m) : '';
     root.innerHTML = `<div class="backdrop" data-a="backdrop">${body}</div>`;
+  }
+
+  function cardItemsModal(m) {
+    const o = D.orders.find((x) => x.id === m.orderId);
+    if (!o) return modalShell('Order', '<p class="muted">This order is no longer here.</p>');
+    const title = o.table ? `Card ${esc(cardTag(o.table, o))}` : isQuick(o) ? `Quick order ${quickNo(o)}` : `Order ${orderNo(o)}`;
+    const k = kitchenOf(o);
+    const status = o.status === 'open' ? 'Not paid' : o.servedAt ? 'Completed ✓' : k ? 'Kitchen: ' + K_STEPS[k.status || 'new'] : 'Paid';
+    const lines = (o.lines || []).map((l) => `<div class="ci-line"><span class="ci-qty">${l.qty}×</span><span class="ci-name">${esc(l.name)}${l.variant && l.variant !== 'Regular' ? ` <span class="muted">(${esc(l.variant)})</span>` : ''}
+        ${l.mods && l.mods.length ? `<span class="ci-mods">${l.mods.map((x) => esc(x.name)).join(', ')}</span>` : ''}${l.note ? `<span class="ci-mods">“${esc(l.note)}”</span>` : ''}</span></div>`).join('');
+    const count = (o.lines || []).reduce((n, l) => n + l.qty, 0);
+    return modalShell(title, `<div class="ci-head"><span class="pill type-${typeClass(o.type)}">${esc(o.type)}</span><span class="muted">${status} · ${count} item${count === 1 ? '' : 's'}</span></div>
+      <div class="ci-list">${lines || '<p class="muted">No items.</p>'}</div>`, '<button class="btn primary" data-a="close-modal">Close</button>');
   }
 
   const modalShell = (title, body, footer, wide) => `<div class="modal ${wide ? 'wide' : ''}"><header><h3>${title}</h3><button class="btn small ghost" data-a="close-modal">✕</button></header><div class="body">${body}</div>${footer ? `<footer>${footer}</footer>` : ''}</div>`;
@@ -1624,6 +1637,7 @@
     },
     'view-receipt'(v) { UI.modal = { type: 'receipt', orderId: v }; render(); },
     'open-order'(v) { loadOrder(v); },
+    'card-items'(v) { UI.modal = { type: 'cardItems', orderId: v }; render(); },
     'table-tile'(v) {
       const u = cardUse(v);
       if (u && u.state === 'unpaid') return loadOrder(u.order.id);
