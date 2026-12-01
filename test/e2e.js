@@ -99,20 +99,23 @@ const path = require('path');
 
   // Kitchen
   await click('[data-a=nav][data-v=kitchen]');
-  const kt = await page.$$('.kcol-new .kticket');
-  if (kt.length !== 2) throw new Error('kitchen should only get the 2 paid orders, got ' + kt.length); // card 3 is not paid yet
+  const kt = await page.$$('.ktab-new.on, .klist .kcard.k-new');
+  if ((await page.$$('.klist .kcard.k-new')).length !== 2) throw new Error('kitchen should only get the 2 paid orders'); // card 3 is not paid yet
   await shot('06-kitchen');
-  // New -> Waiting -> Preparing -> Ready for the first; the second is only accepted
-  await click('.kcol-new [data-a=k-step]');
-  await click('.kcol-new [data-a=k-step]');
-  await click('.kcol-waiting [data-a=k-step]');
-  await click('.kcol-preparing [data-a=k-step]');
-  if ((await page.$$('.kcol-ready .kticket')).length !== 1 || (await page.$$('.kcol-waiting .kticket')).length !== 1) throw new Error('kitchen steps');
-  if (!(await page.textContent('.kcol-ready .ksteps')).includes('Ready')) throw new Error('ready time should be logged');
+  // New -> Cooking -> Ready for the first; the second is only accepted
+  await click('.kcard.k-new [data-a=k-step]');
+  await click('.kcard.k-new [data-a=k-step]');
+  if (await page.$('.kcard')) throw new Error('New tab should be empty after accepting both');
+  await click('[data-a=k-tab][data-v=cooking]');
+  if ((await page.$$('.kcard.k-cooking')).length !== 2) throw new Error('2 should be cooking');
+  await click('.kcard.k-cooking [data-a=k-step]');
+  await click('[data-a=k-tab][data-v=ready]');
+  if ((await page.$$('.kcard.k-ready')).length !== 1) throw new Error('1 should be ready');
+  if (!(await page.textContent('.kcard.k-ready')).includes('Ready at')) throw new Error('ready time should show');
   await shot('06b-kitchen-steps');
   await click('[data-a=nav][data-v=tickets]');
   if (!(await page.$('.card-tile.pending[data-v="3"]'))) throw new Error('kitchen ready should not complete the order');
-  if (!/Kitchen: (Ready|Waiting)/.test(await page.textContent('.card-tile[data-v="3"]'))) throw new Error('cashier should see kitchen status');
+  if (!/Kitchen: (Ready|Cooking)/.test(await page.textContent('.card-tile[data-v="3"]'))) throw new Error('cashier should see kitchen status');
   await click('[data-a=table-tile][data-v="3"]');
   await click('[data-a=free-card]');
   await click('[data-a=table-tile][data-v="2"]');

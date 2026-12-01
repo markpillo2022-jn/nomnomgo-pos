@@ -67,7 +67,7 @@ const fs = require('fs');
   if (cloud.get('shops/main/meta/settings').businessName !== 'Seoul-full Bites') fail('new device overwrote the cloud settings');
   await phone.click('[data-a=logout]');
   await login(phone, 'kitchen', '5555');
-  await phone.waitForSelector('.kboard');
+  await phone.waitForSelector('.ktabs');
 
   // Cashier on the tablet sells a dine-in order on card 4 -> appears on the phone as NEW.
   await tab.click('[data-a=logout]');
@@ -76,16 +76,16 @@ const fs = require('fs');
   await tab.click('.item >> nth=1');
   await tab.click('[data-a=charge]'); // first card order of the day -> card 1
   await tab.click('[data-a=pay-confirm]'); await tab.click('.modal [data-a=close-modal].btn.primary');
-  await phone.waitForSelector('.kcol-new .kticket', { timeout: 5000 });
+  await phone.waitForSelector('.kcard.k-new', { timeout: 5000 });
   // Kitchen accepts, prepares, marks ready -> tablet sees it.
-  await phone.click('.kcol-new [data-a=k-step]');
-  await phone.click('.kcol-waiting [data-a=k-step]');
-  await phone.click('.kcol-preparing [data-a=k-step]');
+  await phone.click('.kcard.k-new [data-a=k-step]');
+  await phone.click('[data-a=k-tab][data-v=cooking]');
+  await phone.click('.kcard.k-cooking [data-a=k-step]');
   await tab.click('[data-a=nav][data-v=tickets]');
   await tab.waitForFunction(() => /Kitchen: Ready/.test(document.querySelector('.card-tile[data-v="1"]').textContent), null, { timeout: 5000 });
   // Cashier completes -> kitchen board clears.
   await tab.click('[data-a=table-tile][data-v="1"]'); await tab.click('[data-a=free-card]');
-  await phone.waitForFunction(() => !document.querySelector('.kticket'), null, { timeout: 5000 });
+  await phone.waitForFunction(() => !document.querySelector('.kcard'), null, { timeout: 5000 });
   // Owner clears all history on the tablet -> cloud and the kitchen phone are cleared too; menu stays.
   await tab.click('[data-a=logout]');
   await login(tab, 'manager', '1234');

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 36';
+  const APP_VERSION = '1 Dec 2026 · 37';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -40,7 +40,7 @@
   const isMgr = () => UI.user && UI.user.role === 'manager';
   const isKitchen = () => UI.user && UI.user.role === 'kitchen';
   // Kitchen steps: new (just paid, phone rings) -> waiting (accepted, in the queue) -> preparing -> ready -> done (cashier tapped Completed)
-  const K_STEPS = { new: 'New', waiting: 'Waiting', preparing: 'Preparing', ready: 'Ready', done: 'Done' };
+  const K_STEPS = { new: 'New', waiting: 'Cooking', preparing: 'Cooking', ready: 'Ready', done: 'Done' };
   const kitchenOf = (o) => D.kitchen.filter((k) => k.orderId === o.id).sort((a, b) => a.createdAt - b.createdAt).pop();
   const settings = () => D.settings;
   const calcSettings = () => ({ gstRate: +D.settings.gstRate || 0, gstInclusive: !!D.settings.gstInclusive, serviceRate: +D.settings.serviceRate || 0, serviceOnTakeaway: !!D.settings.serviceOnTakeaway });
@@ -548,31 +548,43 @@
   /* ----- Kitchen display ----- */
 
   function kitchenView() {
+    // Phone-first kitchen (design P1): three big tabs New / Cooking / Ready, one big button per order.
     const active = D.kitchen.filter((t) => t.status !== 'done').sort((a, b) => a.createdAt - b.createdAt);
-    const col = (st) => active.filter((t) => (t.status || 'new') === st);
-    const next = { new: ['k-step', 'waiting', 'Accept'], waiting: ['k-step', 'preparing', 'Start preparing'], preparing: ['k-step', 'ready', 'Ready ✓'] };
+    const group = (t) => { const st = t.status || 'new'; return st === 'new' ? 'new' : st === 'ready' ? 'ready' : 'cooking'; };
+    const lists = { new: [], cooking: [], ready: [] };
+    active.forEach((t) => lists[group(t)].push(t));
+    // A new order arriving always jumps to the New tab.
+    const newIds = lists.new.map((t) => t.id).join(',');
+    if (lists.new.length && newIds !== UI._kSeenNew && lists.new.some((t) => !(UI._kSeenNew || '').includes(t.id))) UI.kTab = 'new';
+    UI._kSeenNew = newIds;
+    let tab = UI.kTab || (lists.new.length ? 'new' : 'cooking');
     const ticket = (t) => {
       const o = D.orders.find((x) => x.id === t.orderId);
-      const st = t.status || 'new';
-      const nx = next[st];
-      const since = st === 'new' ? t.createdAt : st === 'waiting' ? t.acceptedAt : st === 'preparing' ? t.prepAt : t.readyAt;
-      return `<div class="kticket k-${st}">
-        <header><span>${t.table ? cardLabel(esc(t.table), o) : o && isQuick(o) ? 'Quick ' + quickNo(o) : orderNo(t)} · ${esc(t.type)}</span><span class="timer" data-since="${t.createdAt}">${clock(Date.now() - t.createdAt)}</span></header>
-        ${t.customer ? `<div style="padding:6px 14px" class="muted">${esc(t.customer)}</div>` : ''}
-        <ul>${t.lines.map((l, i) => `<li class="${l.done ? 'done' : ''}" data-a="k-line" data-v="${t.id}" data-i="${i}">
-          <strong>${l.qty}×</strong> ${esc(l.name)}${l.variant && l.variant !== 'Regular' ? ` (${esc(l.variant)})` : ''}
-          ${l.mods.length ? `<div class="mods">${l.mods.map(esc).join(', ')}</div>` : ''}
-          ${l.note ? `<div class="note">“${esc(l.note)}”</div>` : ''}</li>`).join('')}</ul>
-        <div class="ksteps">Paid ${fmtTime(t.createdAt)}${t.acceptedAt ? ` · Accepted ${fmtTime(t.acceptedAt)}` : ''}${t.prepAt ? ` · Preparing ${fmtTime(t.prepAt)}` : ''}${t.readyAt ? ` · Ready ${fmtTime(t.readyAt)}` : ''}</div>
-        <footer>${nx ? `<button class="btn ${st === 'preparing' ? 'ok' : 'primary'} big" style="width:100%" data-a="${nx[0]}" data-v="${t.id}" data-s="${nx[1]}">${nx[2]}</button>` : `<div class="muted" style="text-align:center;padding:6px">Waiting for the cashier to hand it over</div>`}</footer>
+      const g = group(t);
+      const num = t.table ? cardTag(t.table, o || t) : o && isQuick(o) ? 'Q ' + quickNo(o) : orderNo(t);
+      const since = g === 'new' ? t.createdAt : g === 'cooking' ? (t.prepAt || t.acceptedAt || t.createdAt) : t.readyAt;
+      const btn = g === 'new' ? `<button class="kbig new" data-a="k-step" data-v="${t.id}" data-s="preparing">ACCEPT &amp; COOK</button>`
+        : g === 'cooking' ? `<button class="kbig ok" data-a="k-step" data-v="${t.id}" data-s="ready">READY ✓</button>`
+        : `<div class="kwait">Waiting for the cashier to hand it over<button class="btn small" data-a="k-step" data-v="${t.id}" data-s="preparing">Back to cooking</button></div>`;
+      return `<div class="kcard k-${g}">
+        <div class="kc-head kc-${typeClass(t.type)}">
+          <span class="kc-num">${esc(num)}</span>
+          <span class="kc-type"><strong>${esc(t.type).toUpperCase()}</strong><small>${g === 'new' ? 'Paid' : g === 'cooking' ? 'Cooking since' : 'Ready at'} ${fmtTime(since)}</small></span>
+          <span class="timer kc-time" data-since="${t.createdAt}">${clock(Date.now() - t.createdAt)}</span>
+        </div>
+        ${t.customer ? `<div class="kc-cust">${esc(t.customer)}</div>` : ''}
+        <ul class="kc-lines">${t.lines.map((l, i) => `<li class="${l.done ? 'done' : ''}" data-a="k-line" data-v="${t.id}" data-i="${i}"><span class="q">${l.qty}×</span><span class="n">${esc(l.name)}${l.variant && l.variant !== 'Regular' ? ` (${esc(l.variant)})` : ''}
+          ${l.mods.length ? `<span class="mods">${l.mods.map((x) => esc(x.name || x)).join(', ')}</span>` : ''}${l.note ? `<span class="note">${esc(l.note)}</span>` : ''}</span></li>`).join('')}</ul>
+        ${btn}
       </div>`;
     };
-    const column = (st, title) => `<div class="kcol kcol-${st}"><h3>${title} <span class="count">${col(st).length}</span></h3>${col(st).map(ticket).join('') || '<div class="kempty">None</div>'}</div>`;
     const soundOn = audioCtx && audioCtx.state === 'running';
+    const tabBtn = (k, label) => `<button class="ktab ktab-${k} ${tab === k ? 'on' : ''} ${k === 'new' && lists.new.length ? 'hot' : ''}" data-a="k-tab" data-v="${k}"><span>${lists[k].length}</span>${label}</button>`;
+    const empty = { new: 'No new orders. New orders ring and show here.', cooking: 'Nothing cooking right now.', ready: 'No orders waiting for pick-up.' };
     return `<div class="page kitchen-page">
-      <div class="ksound ${soundOn ? 'on' : 'off'}">${soundOn ? '🔊 Sound is on' : '🔇 Tap here to turn the order sound on'}<span class="grow"></span><button class="btn small" data-a="sound-test">Test sound</button></div>
-      ${col('new').length ? `<div class="kalert">🔔 ${col('new').length} new order${col('new').length > 1 ? 's' : ''}! Tap Accept.</div>` : ''}
-      <div class="kboard">${column('new', 'New')}${column('waiting', 'Waiting')}${column('preparing', 'Preparing')}${column('ready', 'Ready')}</div>
+      ${soundOn ? '' : `<div class="ksound off">🔇 Tap here to turn the order sound on<span class="grow"></span><button class="btn small" data-a="sound-test">Test</button></div>`}
+      <div class="ktabs">${tabBtn('new', 'NEW')}${tabBtn('cooking', 'COOKING')}${tabBtn('ready', 'READY')}</div>
+      <div class="klist">${lists[tab].map(ticket).join('') || `<div class="kempty">${empty[tab]}</div>`}</div>
     </div>`;
   }
 
@@ -1672,10 +1684,11 @@
       const k = D.kitchen.find((x) => x.id === v); if (!k) return;
       const st = el.dataset.s, now = Date.now();
       if (st === 'waiting') { k.acceptedAt = now; k.acceptedBy = UI.user.name; }
-      if (st === 'preparing') { if (!k.acceptedAt) k.acceptedAt = now; k.prepAt = now; }
+      if (st === 'preparing') { if (!k.acceptedAt) { k.acceptedAt = now; k.acceptedBy = UI.user.name; } if (!k.prepAt) k.prepAt = now; delete k.readyAt; }
       if (st === 'ready') { k.readyAt = now; }
       k.status = st; persist(); UI._keepScroll = true; render();
     },
+    'k-tab'(v) { UI.kTab = v; render(); window.scrollTo(0, 0); },
     'k-recall'(v) { const k = D.kitchen.find((x) => x.id === v); if (k) { k.status = 'new'; persist(); render(); } },
     'open-shift'() {
       const raw = $('#start-cash').value.trim();
