@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 43';
+  const APP_VERSION = '2 Dec 2026 · 44';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   const uid = Store.uid;
@@ -1451,7 +1451,10 @@
       else if (v === '⌫') UI.pin = UI.pin.slice(0, -1);
       else if (UI.pin.length < 4) UI.pin += v;
       if (UI.pin.length === 4) {
-        const ok = UI.user && UI.pin === UI.user.pin;
+        // Check the PIN as it is now (it may have been changed on another device since this one signed in).
+        const me = UI.user && (D.staff.find((p) => p.id === UI.user.id) || UI.user);
+        const ok = me && UI.pin === me.pin;
+        if (ok) UI.user = me;
         UI.pin = '';
         if (!ok) { render(); const d = $('#dots'); if (d) d.classList.add('shake'); return; }
         UI.locked = false; lastTouch = Date.now();
@@ -2061,6 +2064,7 @@
   function onSync(ev) {
     // A menu from a device that has not got the new layout yet: apply it and share it back.
     if (ev && ev.changed) { if (Store.applyMenuLayout(D)) persist(); else Store.save(D); }
+    if (UI.user) { const me = D.staff.find((p) => p.id === UI.user.id); if (me) UI.user = me; } // staff list may have been replaced by the sync
     const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
     if (!UI.user || UI.modal || typing) return;
     if (ev && ev.statusOnly && UI.screen !== 'settings') return;
