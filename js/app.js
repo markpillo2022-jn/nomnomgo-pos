@@ -2,9 +2,21 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 44';
+  const APP_VERSION = '2 Dec 2026 · 45';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
+  // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
+  // to 1234 on every device once; the cloud copy carries pinReset so a device that updates later doesn't undo a new PIN.
+  const PIN_RESET = 1;
+  function resetOwnerPin() {
+    if ((D.pinReset || 0) >= PIN_RESET) return false;
+    let o = D.staff.find((p) => p.id === 's_owner');
+    if (!o) { o = { id: 's_owner', name: 'Owner', pin: '', role: 'manager' }; D.staff.push(o); }
+    o.pin = '1234'; o.role = 'manager'; delete o.active;
+    D.pinReset = PIN_RESET;
+    return true;
+  }
+  if (resetOwnerPin()) Store.save(D);
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
   const $ = (s, r = document) => r.querySelector(s);
@@ -2063,7 +2075,7 @@
   // Keep screens in sync if the POS is open in two tabs on the same device (e.g. kitchen view in a second window).
   function onSync(ev) {
     // A menu from a device that has not got the new layout yet: apply it and share it back.
-    if (ev && ev.changed) { if (Store.applyMenuLayout(D)) persist(); else Store.save(D); }
+    if (ev && ev.changed) { if (Store.applyMenuLayout(D) | resetOwnerPin()) persist(); else Store.save(D); }
     if (UI.user) { const me = D.staff.find((p) => p.id === UI.user.id); if (me) UI.user = me; } // staff list may have been replaced by the sync
     const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
     if (!UI.user || UI.modal || typing) return;
