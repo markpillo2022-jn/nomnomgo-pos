@@ -143,7 +143,8 @@ const path = require('path');
 
   // Reports
   await click('[data-a=nav][data-v=reports]');
-  const net = await page.textContent('.stat .v');
+  const net = await page.textContent('.rep-big > div:nth-child(2) .v');
+  if (!(await page.$('.sc-bar'))) throw new Error('no sales chart');
   if (net !== '₱748.14') throw new Error('net sales ' + net);
   await shot('08-reports');
 

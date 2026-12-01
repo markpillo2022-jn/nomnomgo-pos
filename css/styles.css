@@ -488,3 +488,32 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
 
 .card-grid .round-head { grid-column: 1 / -1; margin: 10px 0 0; font-weight: 800; font-size: 15px; color: #4b443f; border-bottom: 2px solid var(--line); padding-bottom: 4px; }
 .card-grid .round-head:first-child { margin-top: 0; }
+
+/* Reports: Loyverse-style period navigation, summary and sales bar chart */
+.period-nav { display: flex; align-items: center; gap: 8px; margin: 12px 0; background: #1f1a17; color: #fff; border-radius: var(--radius); padding: 6px; }
+.period-nav strong { flex: 1; text-align: center; font-size: 20px; }
+.period-nav button { width: 52px; height: 48px; border: 0; border-radius: 10px; background: rgba(255,255,255,.1); color: #fff; font-size: 30px; line-height: 1; cursor: pointer; }
+.period-nav button:disabled { opacity: .25; cursor: default; }
+.rep-summary h3, .rep-list h3 { margin: 0 0 12px; }
+.rep-big { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; text-align: center; }
+.rep-big .v { font-size: 26px; font-weight: 800; }
+.rep-big .k { color: var(--muted); font-weight: 600; font-size: 14px; }
+.rep-big .chg { font-weight: 700; font-size: 14px; margin-top: 2px; }
+.rep-big .chg.up { color: var(--ok); } .rep-big .chg.down { color: var(--bad); }
+.rep-vs { text-align: center; font-size: 12px; margin-top: 6px; }
+.sales-chart { margin-top: 14px; }
+.sc-tip { text-align: center; min-height: 24px; font-size: 15px; margin-bottom: 6px; }
+.sc-area { padding-left: 52px; }
+.sc-plot { position: relative; height: 230px; border-left: 2px solid #ccc; border-bottom: 2px solid #ccc; }
+.sc-grid { position: absolute; left: 0; right: 0; border-top: 1px solid #eee; }
+.sc-grid span { position: absolute; right: 100%; transform: translateY(-50%); padding-right: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.sc-bars { position: absolute; inset: 0; display: grid; gap: 2px; align-items: end; padding: 0 2px; }
+.sc-bar { height: 100%; border: 0; padding: 0; background: transparent; display: flex; align-items: flex-end; cursor: pointer; }
+.sc-bar i { display: block; width: 100%; background: #8bc34a; border-radius: 2px 2px 0 0; min-height: 0; }
+.sc-bar.on i, .sc-bar:hover i { background: #558b2f; }
+.sc-x { display: grid; gap: 2px; padding: 4px 2px 0; font-size: 11px; color: var(--muted); }
+.sc-x span { white-space: nowrap; overflow: visible; }
+.rep-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid #eee; }
+.rep-row:first-of-type { border-top: 0; }
+.rep-row .dot { width: 34px; height: 34px; border-radius: 50%; flex-shrink: 0; }
+@media (max-width: 600px) { .rep-big .v { font-size: 18px; } .sc-plot { height: 180px; } .period-nav strong { font-size: 16px; } }

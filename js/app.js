@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 45';
+  const APP_VERSION = '2 Dec 2026 · 46';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -41,7 +41,7 @@
     modal: null,
     pin: '',
     itemsTab: 'items',
-    report: { range: 'today', from: dayKey(), to: dayKey() },
+    report: { range: 'day', anchor: dayKey(), from: dayKey(), to: dayKey() },
     receiptsDay: dayKey(),
   };
 
@@ -838,19 +838,84 @@
 
   /* ----- Reports ----- */
 
-  function rangeBounds() {
-    const r = UI.report;
-    const start = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); };
-    const now = new Date();
-    if (r.range === 'today') return [start(now), start(now) + 864e5];
-    if (r.range === 'yesterday') return [start(now) - 864e5, start(now)];
-    if (r.range === '7d') return [start(now) - 6 * 864e5, start(now) + 864e5];
-    if (r.range === '30d') return [start(now) - 29 * 864e5, start(now) + 864e5];
-    return [start(r.from + 'T00:00'), start(r.to + 'T00:00') + 864e5];
+  // Report periods like Loyverse: a day (hourly bars), week or month (daily bars), year (monthly bars), or custom dates.
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const WDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const dayStart = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+  const anchorDate = () => dayStart((UI.report.anchor || dayKey()) + 'T00:00');
+  function periodBounds(range, anchor) {
+    const a = new Date(anchor);
+    if (range === 'week') { const s = new Date(a); s.setDate(a.getDate() - ((a.getDay() + 6) % 7)); const e = new Date(s); e.setDate(s.getDate() + 7); return [s.getTime(), e.getTime()]; }
+    if (range === 'month') return [new Date(a.getFullYear(), a.getMonth(), 1).getTime(), new Date(a.getFullYear(), a.getMonth() + 1, 1).getTime()];
+    if (range === 'year') return [new Date(a.getFullYear(), 0, 1).getTime(), new Date(a.getFullYear() + 1, 0, 1).getTime()];
+    const e = new Date(a); e.setDate(a.getDate() + 1); return [a.getTime(), e.getTime()];
+  }
+  function shiftAnchor(range, anchor, dir) {
+    const a = new Date(anchor);
+    if (range === 'week') a.setDate(a.getDate() + 7 * dir);
+    else if (range === 'month') { a.setDate(1); a.setMonth(a.getMonth() + dir); }
+    else if (range === 'year') { a.setDate(1); a.setFullYear(a.getFullYear() + dir); }
+    else a.setDate(a.getDate() + dir);
+    return a;
+  }
+  function rangeBounds(r = UI.report) {
+    if (r.range === 'custom') return [dayStart(r.from + 'T00:00').getTime(), dayStart(r.to + 'T00:00').getTime() + 864e5];
+    return periodBounds(r.range, anchorDate());
+  }
+  function periodTitle() {
+    const r = UI.report, a = anchorDate();
+    if (r.range === 'custom') return 'Custom dates';
+    if (r.range === 'year') return String(a.getFullYear());
+    if (r.range === 'month') return `${MONTHS_LONG[a.getMonth()]} ${a.getFullYear()}`;
+    if (r.range === 'week') { const [s, e] = periodBounds('week', a); const l = new Date(e - 864e5), f = new Date(s); return `${f.getDate()} ${MONTHS[f.getMonth()]} – ${l.getDate()} ${MONTHS[l.getMonth()]}`; }
+    const today = dayStart(new Date()).getTime(), t = a.getTime();
+    const pre = t === today ? 'Today, ' : t === today - 864e5 ? 'Yesterday, ' : WDAYS[a.getDay()] + ', ';
+    return `${pre}${a.getDate()} ${MONTHS_LONG[a.getMonth()]}`;
+  }
+  // Net sales (paid totals minus refunds) in buckets for the bar chart.
+  function chartBuckets(d) {
+    const r = UI.report, [a, b] = rangeBounds();
+    let keyOf, labels, tick;
+    if (r.range === 'day') {
+      labels = Array.from({ length: 24 }, (_, h) => `${h}:00`); keyOf = (t) => new Date(t).getHours(); tick = (i) => i % 6 === 0;
+    } else if (r.range === 'year') {
+      labels = MONTHS.slice(); keyOf = (t) => new Date(t).getMonth(); tick = () => true;
+    } else {
+      const days = Math.round((b - a) / 864e5);
+      labels = Array.from({ length: days }, (_, i) => { const x = new Date(a); x.setDate(x.getDate() + i); return r.range === 'week' ? WDAYS[x.getDay()] : r.range === 'month' ? String(x.getDate()) : `${x.getDate()} ${MONTHS[x.getMonth()]}`; });
+      keyOf = (t) => Math.floor((dayStart(t).getTime() - a + 3600e3) / 864e5);
+      tick = r.range === 'week' ? () => true : (i) => i === 0 || (i + 1) % 5 === 0 || days <= 10;
+    }
+    const vals = labels.map(() => 0);
+    d.sold.forEach((o) => { const i = keyOf(o.paidAt); if (vals[i] !== undefined) vals[i] += Calc.toCents(o.totals.total); });
+    d.refunds.forEach((x) => { const i = keyOf(x.at); if (vals[i] !== undefined) vals[i] -= Calc.toCents(x.amount); });
+    return { labels, vals, tick };
+  }
+  function salesChart(d) {
+    const { labels, vals, tick } = chartBuckets(d);
+    const max = Math.max(...vals, 0);
+    // A round top value for the axis (1, 2 or 5 times a power of ten).
+    const step = (() => { const raw = Calc.fromCents(max) / 4 || 1; const p = Math.pow(10, Math.floor(Math.log10(raw))); return [1, 2, 5, 10].map((m) => m * p).find((m) => m >= raw); })();
+    const top = Math.max(1, step * 4 * 100);
+    const short = (c) => { const v = Calc.fromCents(c); return v >= 1000 ? `${+(v / 1000).toFixed(1)}K` : String(Math.round(v)); };
+    const cur = settings().currency;
+    const tip = UI.report.tip;
+    const grid = [4, 3, 2, 1, 0].map((i) => `<div class="sc-grid" style="bottom:${i * 25}%"><span>${cur}${short(i * top / 4)}</span></div>`).join('');
+    const bars = vals.map((v, i) => `<button class="sc-bar${tip === i ? ' on' : ''}" data-a="chart-tip" data-v="${i}" aria-label="${esc(labels[i])}: ${esc(money(Calc.fromCents(v)))}"><i style="height:${Math.max(0, v) / top * 100}%"></i></button>`).join('');
+    const xs = labels.map((l, i) => `<span>${tick(i) ? esc(l) : ''}</span>`).join('');
+    const tipBox = tip !== undefined && tip !== null && labels[tip] !== undefined ? `<div class="sc-tip"><strong>${esc(labels[tip])}</strong> ${esc(money(Calc.fromCents(vals[tip])))}</div>` : '<div class="sc-tip muted">Tap a bar to see its sales</div>';
+    return `<div class="sales-chart">${tipBox}<div class="sc-area"><div class="sc-plot">${grid}<div class="sc-bars" style="grid-template-columns:repeat(${vals.length},1fr)">${bars}</div></div>
+      <div class="sc-x" style="grid-template-columns:repeat(${vals.length},1fr)">${xs}</div></div></div>`;
+  }
+  function changePct(now, before) {
+    if (!before) return '';
+    const p = (now - before) / Math.abs(before) * 100;
+    return `<div class="chg ${p >= 0 ? 'up' : 'down'}">${p >= 0 ? '+' : '−'}${Math.abs(p).toFixed(2)}%</div>`;
   }
 
-  function reportData() {
-    const [a, b] = rangeBounds();
+  function reportData(bounds) {
+    const [a, b] = bounds || rangeBounds();
     const inR = (t) => t >= a && t < b;
     const sold = D.orders.filter((o) => ['paid', 'refunded', 'part-refunded'].includes(o.status) && inR(o.paidAt));
     const refunds = D.orders.flatMap((o) => refundsOf(o).filter((r) => inR(r.at)).map((r) => Object.assign({ order: o }, r)));
@@ -889,21 +954,41 @@
 
   function reportsView() {
     const r = UI.report;
+    if (!['day', 'week', 'month', 'year', 'custom'].includes(r.range)) r.range = 'day';
     const d = reportData();
     const f = (c) => money(Calc.fromCents(c));
-    const hours = d.byHour.map((c, h) => [h, c]).filter(([, c]) => c);
-    const hourObj = {};
-    hours.forEach(([h, c]) => (hourObj[`${pad2(h)}:00`] = c));
-    const ranges = [['today', 'Today'], ['yesterday', 'Yesterday'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['custom', 'Custom']];
+    const avg = (x) => (x.sold.length ? Math.round(x.net / x.sold.length) : 0);
+    let prev = null;
+    if (r.range !== 'custom') prev = reportData(periodBounds(r.range, shiftAnchor(r.range, anchorDate(), -1)));
+    const atEnd = r.range !== 'custom' && rangeBounds()[1] > Date.now();
+    const ranges = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['custom', 'Custom']];
+    const top5 = Object.entries(d.byItem).sort((x, y) => y[1].cents - x[1].cents).slice(0, 5);
+    const cats = Object.entries(d.byCat).sort((x, y) => y[1] - x[1]);
+    const qtyByCat = {};
+    d.sold.forEach((o) => o.lines.forEach((l) => { const c = (catById(l.catId || (itemById(l.itemId) || {}).catId) || { name: 'Other' }).name; qtyByCat[c] = (qtyByCat[c] || 0) + l.qty; }));
+    const catColor = (name) => (D.categories.find((c) => c.name === name) || { color: '#adb5bd' }).color;
+    const listCard = (title, rows) => `<div class="card rep-list"><h3>${title}</h3>${rows.length ? rows.join('') : '<div class="muted">No sales.</div>'}</div>`;
     return `<div class="page">
       <div class="row wrap"><h2 class="grow">Reports</h2>
         <div class="seg">${ranges.map(([k, l]) => `<button class="${r.range === k ? 'on' : ''}" data-a="range" data-v="${k}">${l}</button>`).join('')}</div>
         <button class="btn small" data-a="export-csv">Export CSV</button></div>
-      ${r.range === 'custom' ? `<div class="row" style="margin:8px 0"><label class="f">From<input type="date" id="rep-from" value="${r.from}"></label><label class="f">To<input type="date" id="rep-to" value="${r.to}"></label></div>` : ''}
+      ${r.range === 'custom' ? `<div class="row" style="margin:8px 0"><label class="f">From<input type="date" id="rep-from" value="${r.from}"></label><label class="f">To<input type="date" id="rep-to" value="${r.to}"></label></div>`
+        : `<div class="period-nav"><button data-a="period" data-v="-1" aria-label="Previous">‹</button><strong>${esc(periodTitle())}</strong><button data-a="period" data-v="1" aria-label="Next" ${atEnd ? 'disabled' : ''}>›</button></div>`}
+      <div class="card rep-summary">
+        <h3>Sales summary</h3>
+        <div class="rep-big">
+          <div><div class="v">${d.sold.length}</div><div class="k">Receipts</div>${prev ? changePct(d.sold.length, prev.sold.length) : ''}</div>
+          <div><div class="v">${f(d.net)}</div><div class="k">Net sales</div>${prev ? changePct(d.net, prev.net) : ''}</div>
+          <div><div class="v">${f(avg(d))}</div><div class="k">Average sale</div>${prev ? changePct(avg(d), avg(prev)) : ''}</div>
+        </div>
+        ${prev && prev.sold.length ? `<div class="muted rep-vs">Compared with the ${r.range === 'day' ? 'day' : r.range} before</div>` : ''}
+        ${salesChart(d)}
+      </div>
+      <div class="two">
+        ${listCard('Top items', top5.map(([k, v]) => `<div class="rep-row"><span class="dot" style="background:${esc(catColor((itemByName(k) || {}).cat))}"></span><div class="grow"><strong>${esc(k)}</strong><div class="muted">x ${v.qty}</div></div><strong>${f(v.cents)}</strong></div>`))}
+        ${listCard('Categories', cats.map(([k, v]) => `<div class="rep-row"><span class="dot" style="background:${esc(catColor(k))}"></span><div class="grow"><strong>${esc(k)}</strong><div class="muted">x ${qtyByCat[k] || 0}</div></div><strong>${f(v)}</strong></div>`))}
+      </div>
       <div class="grid-cards" style="margin:12px 0">
-        <div class="stat"><div class="k">Net sales</div><div class="v">${f(d.net)}</div></div>
-        <div class="stat"><div class="k">Receipts</div><div class="v">${d.sold.length}</div></div>
-        <div class="stat"><div class="k">Average ticket</div><div class="v">${f(d.sold.length ? Math.round(d.collected / d.sold.length) : 0)}</div></div>
         <div class="stat"><div class="k">Gross (items)</div><div class="v">${f(d.gross)}</div></div>
         <div class="stat"><div class="k">Discounts</div><div class="v">${f(d.disc)}</div></div>
         <div class="stat"><div class="k">Refunds</div><div class="v">${f(d.refunded)}</div></div>
@@ -913,15 +998,18 @@
       <div class="two">
         ${barTable('By payment type', d.byPay)}
         ${barTable('By dining option', d.byType)}
-        ${barTable('By category', d.byCat)}
         ${barTable('By employee', d.byStaff)}
       </div>
-      ${barTable('Top items', d.byItem, { qty: true, limit: 30 })}
-      ${barTable('Sales by hour', hourObj)}
+      ${barTable('All items sold', d.byItem, { qty: true, limit: 30 })}
       ${serviceCard()}
       ${shiftCountsCard()}
       ${activityCard()}
     </div>`;
+  }
+  // Category of a sold line's display name (for the dot colour in Top items).
+  function itemByName(k) {
+    const it = D.items.find((i) => k === i.name || k.startsWith(i.name + ' ('));
+    return it ? { cat: (catById(it.catId) || {}).name } : null;
   }
 
   function serviceCard() {
@@ -1768,7 +1856,9 @@
       UI.modal = { type: 'shiftClosed', shiftId: sh.id };
       render();
     },
-    range(v) { UI.report.range = v; render(); },
+    range(v) { UI.report.range = v; UI.report.tip = null; if (v !== 'custom' && !UI.report.anchor) UI.report.anchor = dayKey(); render(); },
+    period(v) { UI.report.anchor = dayKey(shiftAnchor(UI.report.range, anchorDate(), Number(v)).getTime()); UI.report.tip = null; render(); },
+    'chart-tip'(v) { UI.report.tip = UI.report.tip === Number(v) ? null : Number(v); UI._keepScroll = true; render(); },
     'export-csv'() { exportCSV(); },
     'items-tab'(v) { UI.itemsTab = v; render(); },
     'toggle-soldout'(v) { const i = itemById(v); i.soldOut = !i.soldOut; persist(); UI._keepScroll = true; render(); },
