@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 29';
+  const APP_VERSION = '1 Dec 2026 · 30';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -1228,14 +1228,14 @@
           <div class="muted">${esc(o.type)} · paid by ${esc((o.payments || []).map((p) => p.method).join(' + '))}</div>
           ${change ? `<div class="change">Give change: <strong>${money(change)}</strong></div>` : ''}
         </div>`,
-        `<button class="btn" data-a="print-receipt" data-v="${o.id}">Print receipt</button><span class="grow"></span>
+        `<button class="btn big" data-a="view-paid-order" data-v="${o.id}">View order</button><span class="grow"></span>
          <button class="btn primary big" data-a="close-modal">New sale</button>`);
     }
     return modalShell(m.justPaid ? `Paid ✓${change ? ` · Change ${money(change)}` : ''}` : `Receipt ${orderNo(o)}`,
       `<div style="background:#eee;padding:12px;border-radius:12px">${receiptHTML(o)}</div>`,
       `${!m.justPaid && (isMgr() || UI.override) && (o.status === 'paid' || o.status === 'part-refunded') ? '<button class="btn danger" data-a="refund" data-v="' + o.id + '">Return / refund</button>' : ''}<span class="grow"></span>
        ${m.card ? `<button class="btn ok" data-a="free-card" data-v="${o.id}">Completed ✓</button>` : ''}
-       <button class="btn" data-a="print-receipt" data-v="${o.id}">Print receipt</button>
+       ${m.justPaid ? `<button class="btn" data-a="view-paid-order" data-v="${o.id}">View order</button>` : `<button class="btn" data-a="print-receipt" data-v="${o.id}">Print receipt</button>`}
        <button class="btn primary" data-a="close-modal">${m.justPaid ? 'New sale' : 'Close'}</button>`);
   }
 
@@ -1637,6 +1637,8 @@
     },
     'view-receipt'(v) { UI.modal = { type: 'receipt', orderId: v }; render(); },
     'open-order'(v) { loadOrder(v); },
+    // After payment: go to the Orders page and show that order's items (no prices).
+    'view-paid-order'(v) { UI.screen = 'tickets'; UI.cartOpen = false; UI.modal = { type: 'cardItems', orderId: v }; render(); },
     'card-items'(v) { UI.modal = { type: 'cardItems', orderId: v }; render(); },
     'table-tile'(v) {
       const u = cardUse(v);

@@ -215,7 +215,13 @@ const path = require('path');
   await page.waitForSelector('.paid-ok');
   if ((await page.textContent('.modal')).includes('2.50')) throw new Error('cashier should not see the order total after payment');
   await shot('10d-cashier-paid');
-  await click('.modal [data-a=close-modal].btn.primary');
+  if ((await page.textContent('.modal')).includes('Print receipt')) throw new Error('no Print receipt after payment (no printer yet)');
+  await click('.modal [data-a=view-paid-order]');
+  await page.waitForSelector('.ci-list');
+  if (!(await page.textContent('.ci-list')).includes('Cola') || !(await page.$('.card-tile'))) throw new Error('View order should open Orders with the items');
+  await click('.modal footer [data-a=close-modal]');
+  await click('[data-a=nav][data-v=register]');
+  await page.waitForSelector('.register');
   // Cancelling a rung-up order needs a manager PIN and is logged
   await item('Cola');
   await click('[data-a=clear-ticket]');
