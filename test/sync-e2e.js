@@ -20,6 +20,7 @@ const fs = require('fs');
       cloud.set(coll + '/' + id, data);
       for (const p of pages) if (!p.isClosed()) await p.evaluate(([c, i, d]) => window.__fsNotify && window.__fsNotify(c, i, d), [coll, id, data]).catch(() => {});
     });
+    await ctx.exposeBinding('__fsDel', async (src, coll, id) => { cloud.delete(coll + '/' + id); });
     await ctx.exposeBinding('__fsGet', async (src, coll) => [...cloud.entries()].filter(([k]) => k.startsWith(coll + '/') && !k.slice(coll.length + 1).includes('/')).map(([k, data]) => ({ id: k.slice(coll.length + 1), data })));
     const p = await ctx.newPage();
     p.on('pageerror', (e) => errors.push(name + ': ' + e.message));
@@ -85,6 +86,21 @@ const fs = require('fs');
   // Cashier completes -> kitchen board clears.
   await tab.click('[data-a=table-tile][data-v="1"]'); await tab.click('[data-a=free-card]');
   await phone.waitForFunction(() => !document.querySelector('.kticket'), null, { timeout: 5000 });
+  // Owner clears all history on the tablet -> cloud and the kitchen phone are cleared too; menu stays.
+  await tab.click('[data-a=logout]');
+  await login(tab, 'manager', '1234');
+  await tab.click('[data-a=nav][data-v=settings]');
+  await tab.click('[data-a=clear-sales]'); await tab.click('[data-a=confirm-yes]');
+  await tab.waitForTimeout(500);
+  const left = [...cloud.keys()].filter((k) => /\/(orders|kitchen|shifts|audit)\//.test(k));
+  if (left.length) fail('cloud still has history: ' + left.join(','));
+  const phoneData = await phone.evaluate(() => JSON.parse(localStorage.getItem('nomnomgo-pos-v1')));
+  if (phoneData.orders.length || phoneData.kitchen.length || phoneData.shifts.length) fail('kitchen phone still has history');
+  if (!phoneData.items.length) fail('menu should stay');
+  await phone.reload(); await phone.waitForTimeout(500);
+  const again = await phone.evaluate(() => JSON.parse(localStorage.getItem('nomnomgo-pos-v1')).orders.length);
+  if (again) fail('history came back after reload');
+
   if (errors.length) fail('page errors: ' + errors.join(' | '));
   console.log('SYNC E2E passed');
   await browser.close();

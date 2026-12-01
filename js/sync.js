@@ -53,8 +53,21 @@
   }
 
   // Merge one cloud record into the local data. Returns true if something changed.
+  const bornAt = (r) => r.createdAt || r.openedAt || r.at || 0;
+  const resetAt = () => (D.syncMeta && D.syncMeta.resetAt) || 0;
+  // Another device cleared all history: drop everything made before that moment.
+  function applyReset(at) {
+    D.syncMeta = D.syncMeta || {};
+    if (!at || (D.syncMeta.resetAt || 0) >= at) return false;
+    D.syncMeta.resetAt = at;
+    for (const coll of COLLECTIONS) D[coll] = (D[coll] || []).filter((r) => bornAt(r) > at);
+    D.seq = { date: '', n: 0 };
+    for (const k of Object.keys(sent)) if (!k.startsWith('meta/')) delete sent[k];
+    return true;
+  }
   function applyRecord(coll, data) {
     const id = data.id || data._id;
+    if (bornAt(data) && bornAt(data) <= resetAt()) return false;
     const list = D[coll];
     const i = list.findIndex((r) => idOf(coll, r) === id);
     const local = i >= 0 ? list[i] : null;
@@ -118,6 +131,7 @@
       // First pull everything, so a new device takes the shop's menu, staff and settings instead of overwriting them.
       const since = Date.now() - RECENT_MS;
       const metaSnap = await base.collection('meta').get();
+      metaSnap.forEach((d) => { if (d.id === 'reset') applyReset((d.data() || {}).at); });
       metaSnap.forEach((d) => { if (META[d.id]) applyMeta(d.id, d.data()); });
       for (const coll of COLLECTIONS) {
         const snap = await base.collection(coll).where('_ts', '>=', since).get();
@@ -132,7 +146,11 @@
       // Then listen live.
       unsub.push(base.collection('meta').onSnapshot((snap) => {
         let ch = false;
-        snap.docChanges().forEach((x) => { if (x.type !== 'removed' && META[x.doc.id]) ch = applyMeta(x.doc.id, x.doc.data()) || ch; });
+        snap.docChanges().forEach((x) => {
+          if (x.type === 'removed') return;
+          if (x.doc.id === 'reset') ch = applyReset((x.doc.data() || {}).at) || ch;
+          else if (META[x.doc.id]) ch = applyMeta(x.doc.id, x.doc.data()) || ch;
+        });
         if (ch) cb({ changed: true });
       }, (e) => setState('error', e.message)));
       for (const coll of COLLECTIONS) {
@@ -155,6 +173,20 @@
     }
   }
 
+  // Clear all sales history on every device: mark the moment, then delete the old cloud records.
+  async function resetAll(at) {
+    if (!db || !base) return false;
+    await base.collection('meta').doc('reset').set({ at, _ts: at });
+    for (const coll of COLLECTIONS) {
+      const snap = await base.collection(coll).get();
+      const dels = [];
+      snap.forEach((d) => { const r = d.data() || {}; if (!bornAt(r) || bornAt(r) <= at) dels.push(base.collection(coll).doc(d.id).delete()); });
+      await Promise.all(dels);
+    }
+    for (const k of Object.keys(sent)) if (!k.startsWith('meta/')) delete sent[k];
+    return true;
+  }
+
   function stop() { unsub.splice(0).forEach((f) => { try { f(); } catch (e) { /* ignore */ } }); db = null; setState('off'); }
 
   // Firestore security rules that only let the shop's own login read or write.
@@ -167,5 +199,5 @@ service cloud.firestore {
   }
 }`;
 
-  root.Sync = { start, stop, push, config, setConfig, parseConfig, rules, state: () => state, SHOP_FIREBASE };
+  root.Sync = { start, stop, push, resetAll, config, setConfig, parseConfig, rules, state: () => state, SHOP_FIREBASE };
 })(typeof self !== 'undefined' ? self : this);

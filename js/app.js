@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 33';
+  const APP_VERSION = '1 Dec 2026 · 34';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -1076,7 +1076,7 @@
         <p class="muted">Everything is stored on this tablet and works without internet. Export a backup regularly (e.g. weekly) and keep it in Google Drive.</p>
         <div class="row wrap"><button class="btn" data-a="backup">Export backup</button>
           <label class="btn" style="display:inline-flex;align-items:center">Restore backup<input type="file" id="restore-file" accept=".json,application/json" hidden></label>
-          <button class="btn danger" data-a="clear-sales">Clear sales history</button>
+          <button class="btn danger" data-a="clear-sales">Clear all sales history (all devices)</button>
           <button class="btn danger" data-a="factory-reset">Reset everything</button></div>
       </div>
     </div>`;
@@ -1786,8 +1786,14 @@
     },
     backup() { download(`nomnomgo-pos-backup-${dayKey()}.json`, JSON.stringify(D), 'application/json'); },
     'clear-sales'() {
-      if (!confirmed('clear-sales', 'Delete ALL sales, tickets, kitchen orders and shifts on this tablet? Export a backup first. This cannot be undone.', () => A['clear-sales']())) return;
-      D.orders = []; D.kitchen = []; D.shifts = []; D.seq = { date: '', n: 0 }; persist(); UI.ticket = newTicket(); render(); toast('Sales history cleared.');
+      const synced = Sync.state().status === 'on';
+      if (!confirmed('clear-sales', `Delete ALL orders, kitchen tickets, shifts and the activity log${synced ? ' on EVERY connected device' : ' on this tablet'}? The menu, staff, PINs and settings stay. This cannot be undone.`, () => A['clear-sales']())) return;
+      const at = Date.now();
+      D.syncMeta = D.syncMeta || {}; D.syncMeta.resetAt = at;
+      D.orders = []; D.kitchen = []; D.shifts = []; D.audit = []; D.seq = { date: '', n: 0 };
+      Store.save(D); UI.ticket = newTicket(); render();
+      if (synced) Sync.resetAll(at).then(() => toast('All history cleared on every device.')).catch((e) => toast('Cleared here, but the cloud copy failed: ' + e.message));
+      else toast(Sync.config() ? 'History cleared here. Sync is not connected, so other devices still have theirs: clear again once connected.' : 'Sales history cleared.');
     },
     'sync-connect'() {
       let firebase;
