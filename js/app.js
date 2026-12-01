@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 35';
+  const APP_VERSION = '1 Dec 2026 · 36';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -568,7 +568,9 @@
       </div>`;
     };
     const column = (st, title) => `<div class="kcol kcol-${st}"><h3>${title} <span class="count">${col(st).length}</span></h3>${col(st).map(ticket).join('') || '<div class="kempty">None</div>'}</div>`;
+    const soundOn = audioCtx && audioCtx.state === 'running';
     return `<div class="page kitchen-page">
+      <div class="ksound ${soundOn ? 'on' : 'off'}">${soundOn ? '🔊 Sound is on' : '🔇 Tap here to turn the order sound on'}<span class="grow"></span><button class="btn small" data-a="sound-test">Test sound</button></div>
       ${col('new').length ? `<div class="kalert">🔔 ${col('new').length} new order${col('new').length > 1 ? 's' : ''}! Tap Accept.</div>` : ''}
       <div class="kboard">${column('new', 'New')}${column('waiting', 'Waiting')}${column('preparing', 'Preparing')}${column('ready', 'Ready')}</div>
     </div>`;
@@ -1047,6 +1049,11 @@
           ${fld('paynowName', 'Name shown to customer')}
           <p class="muted" style="font-size:13px">At checkout the tablet shows a PayNow QR with the exact amount. Staff confirm on your bank app that the money arrived before tapping “Received”.</p>
         </div>` : ''}
+        <div class="card"><h3 style="margin-top:0">Kitchen order sound</h3>
+          <p class="muted" style="font-size:13px">Plays every 2.5 seconds on the kitchen screen until a new order is accepted. Tap ▶ to hear each one. Also turn the tablet's <strong>media volume</strong> all the way up.</p>
+          <div class="sound-list">${Object.entries(SOUNDS || {}).map(([k, x]) => `<div class="sound-row ${(settings().alertSound || 'alarm') === k ? 'on' : ''}"><button class="btn small" data-a="sound-test" data-v="${k}" aria-label="Play ${esc(x.name)}">▶</button><span class="grow">${esc(x.name)}</span><button class="btn small ${(settings().alertSound || 'alarm') === k ? 'primary' : ''}" data-a="sound-pick" data-v="${k}">${(settings().alertSound || 'alarm') === k ? 'Selected ✓' : 'Use this'}</button></div>`).join('')}</div>
+          <label class="f">Loudness<select data-set="alertVolume">${[[1, 'Normal'], [2, 'Loud'], [3, 'Maximum']].map(([v, l]) => `<option value="${v}" ${(+settings().alertVolume || 3) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        </div>
         <div class="card"><h3 style="margin-top:0">Receipt printer</h3>
           <label class="f">How the printer is connected<select data-set="printMode">
             <option value="system" ${printMode() === 'system' ? 'selected' : ''}>Tablet print dialog (iPad AirPrint, Wi-Fi printers)</option>
@@ -1641,6 +1648,8 @@
     'open-order'(v) { loadOrder(v); },
     // After payment: go to the Orders page and show that order's items (no prices).
     'view-paid-order'(v) { UI.screen = 'tickets'; UI.cartOpen = false; UI.modal = { type: 'cardItems', orderId: v }; render(); },
+    'sound-test'(v) { unlockSound(); setTimeout(() => playAlert(v), 50); if (!v) { UI._keepScroll = true; render(); } },
+    'sound-pick'(v) { D.settings.alertSound = v; persist(); unlockSound(); playAlert(v); UI._keepScroll = true; render(); toast('Kitchen sound changed. Other devices get it through sync.'); },
     'card-items'(v) { UI.modal = { type: 'cardItems', orderId: v }; render(); },
     'table-tile'(v) {
       const u = cardUse(v);
@@ -2048,20 +2057,47 @@
   window.addEventListener('online', render);
   window.addEventListener('offline', render);
   // Ringing: the kitchen rings while a NEW order is waiting to be accepted; the cashier chimes when an order turns Ready.
-  let audioCtx = null;
+  var audioCtx = null; // var: read by views that can render before this line runs
   function unlockSound() { try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (e) { /* no sound */ } }
+  // Sounds are made by the tablet itself (no files). They go through a compressor so they can be
+  // pushed much louder without crackling. Turn the tablet's MEDIA volume up: that is the volume these use.
+  var master = null;
+  function out() {
+    if (!audioCtx) return null;
+    if (!master) {
+      const comp = audioCtx.createDynamicsCompressor();
+      comp.threshold.value = -12; comp.knee.value = 6; comp.ratio.value = 12; comp.attack.value = 0.002; comp.release.value = 0.1;
+      master = audioCtx.createGain(); master.connect(comp); comp.connect(audioCtx.destination);
+    }
+    master.gain.value = [0, 0.6, 1.2, 2.2][+settings().alertVolume || 3] || 2.2;
+    return master;
+  }
+  // tone(start, freq, length, wave, freq at the end)
+  function tone(t, f, len, wave, f2) {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = wave || 'square'; o.frequency.setValueAtTime(f, t);
+    if (f2) o.frequency.linearRampToValueAtTime(f2, t + len);
+    o.connect(g); g.connect(out());
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.9, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + len * 0.97);
+    o.start(t); o.stop(t + len);
+  }
+  var SOUNDS = {
+    bell: { name: 'Restaurant bell (ding-ding)', play: (t) => { [0, 0.45].forEach((d) => { tone(t + d, 2093, 0.9, 'sine'); tone(t + d, 4186, 0.5, 'sine'); tone(t + d, 1046, 0.9, 'triangle'); }); } },
+    alarm: { name: 'Loud alarm (beep-beep-beep)', play: (t) => { for (let i = 0; i < 6; i++) tone(t + i * 0.16, i % 2 ? 2400 : 2900, 0.12, 'square'); } },
+    buzzer: { name: 'Kitchen buzzer', play: (t) => { [0, 0.5].forEach((d) => { tone(t + d, 220, 0.38, 'sawtooth'); tone(t + d, 440, 0.38, 'square'); }); } },
+    siren: { name: 'Siren (rising)', play: (t) => { tone(t, 700, 0.55, 'sawtooth', 1800); tone(t + 0.6, 700, 0.55, 'sawtooth', 1800); } },
+    chime: { name: 'Chime (soft, 4 notes)', play: (t) => { [1319, 1568, 2093, 1568].forEach((f, i) => tone(t + i * 0.2, f, 0.35, 'triangle')); } },
+  };
+  function playAlert(name) {
+    if (!audioCtx) return;
+    try { if (audioCtx.state !== 'running') audioCtx.resume(); (SOUNDS[name] || SOUNDS[settings().alertSound] || SOUNDS.alarm).play(audioCtx.currentTime + 0.02); } catch (e) { /* ignore */ }
+  }
   function beep(freqs, len) {
     if (!audioCtx) return;
-    try {
-      freqs.forEach((f, i) => {
-        const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-        o.type = 'square'; o.frequency.value = f; o.connect(g); g.connect(audioCtx.destination);
-        const t0 = audioCtx.currentTime + i * len;
-        g.gain.setValueAtTime(0.25, t0); g.gain.exponentialRampToValueAtTime(0.001, t0 + len * 0.95);
-        o.start(t0); o.stop(t0 + len);
-      });
-    } catch (e) { /* ignore */ }
+    try { freqs.forEach((f, i) => tone(audioCtx.currentTime + i * len, f, len, 'square')); } catch (e) { /* ignore */ }
   }
+  // Browsers only allow sound after a tap: any tap on the page turns it on (also after the app reopens signed in).
+  document.addEventListener('pointerdown', () => { unlockSound(); if (UI.user && isKitchen()) keepAwake(); }, true);
   let wakeLock = null;
   async function keepAwake() { try { if (navigator.wakeLock && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch (e) { /* not supported */ } }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && isKitchen()) keepAwake(); });
@@ -2069,7 +2105,7 @@
   setInterval(() => {
     if (!UI.user) return;
     const ringing = (isKitchen() || (isMgr() && UI.screen === 'kitchen')) && D.kitchen.some((k) => (k.status || 'new') === 'new');
-    if (ringing) { beep([880, 1175, 880, 1175], 0.18); if (navigator.vibrate) navigator.vibrate([300, 150, 300]); }
+    if (ringing) { playAlert(); if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]); }
     const ready = D.kitchen.filter((k) => k.status === 'ready').map((k) => k.id);
     if (readySeen && !isKitchen() && ready.some((id) => !readySeen.includes(id))) { beep([660, 990], 0.25); toast('An order is ready to serve.'); if (UI.screen === 'tickets' && !UI.modal) { UI._keepScroll = true; render(); } }
     readySeen = ready;

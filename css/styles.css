@@ -428,3 +428,10 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
 .ci-qty { font-weight: 800; min-width: 36px; }
 .ci-name { display: flex; flex-direction: column; font-weight: 600; }
 .ci-mods { font-size: 14px; font-weight: 500; color: var(--muted); }
+
+.ksound { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 12px; margin-bottom: 10px; font-weight: 700; }
+.ksound.on { background: #ebfbee; color: #2b8a3e; }
+.ksound.off { background: #fff3bf; color: #8f5b00; }
+.sound-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.sound-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; border: 1px solid var(--line); }
+.sound-row.on { border-color: var(--brand); background: var(--brand-soft); }
