@@ -1,0 +1,140 @@
+Chicken & Meals|K-chicken solo - buffalo|89|
+Chicken & Meals|K-chicken solo - cheesy spicy|89|
+Chicken & Meals|K-chicken solo - soy garlic|89|
+Chicken & Meals|K-chicken solo - spicy honey|89|
+Chicken & Meals|K-chicken solo - Teriyaki|89|
+Chicken & Meals|K-chicken reg - buffalo|149|
+Chicken & Meals|K-chicken reg - cheesy spicy|149|
+Chicken & Meals|K-chicken reg - soy garlic|149|
+Chicken & Meals|K-chicken reg - spicy honey|149|
+Chicken & Meals|K-chicken reg - Teriyaki|149|
+Chicken & Meals|Bucket Chicken|399|10512
+Chicken & Meals|Buffalo|129|10098
+Chicken & Meals|Cheesy Bacon|139|10025
+Chicken & Meals|Cheesy buffalo|129|10101
+Chicken & Meals|Cheesy spicy honey|129|10052
+Chicken & Meals|Creamy Bacon|139|10099
+Chicken & Meals|Creamy Buffalo|129|10010
+Chicken & Meals|Crew meal Chops|99|10050
+Chicken & Meals|Crew meal Solo|70|10047
+Chicken & Meals|Garlic Parmesan Cheese|129|10065
+Chicken & Meals|Nuggets in a bowl|79|10096
+Chicken & Meals|Nuggets only|49|10045
+Chicken & Meals|Poppers and Fries|79|10122
+Chicken & Meals|Poppers and Rice|69|10123
+Korean Bowls|Bibimbap Solo|159|10510
+Korean Bowls|Samgy b crew|70|10043
+Korean Bowls|Samgy bowl no lettuce|79|10022
+Korean Bowls|Samgyup in a bowl|89|10008
+Korean Bowls|Spam Musubi|69|10066
+Ramen & Noodles|Cheese Ramen/to go|85|10064
+Ramen & Noodles|Cheesy Ramen|88|10087
+Ramen & Noodles|Cheesy Spicy Noodle|0|10083
+Ramen & Noodles|Cheesy spicy Noodles Loaded|219|10016
+Ramen & Noodles|Jin Ramen Dine in|68|10000
+Ramen & Noodles|Jin Ramen Take Out|45|10001
+Ramen & Noodles|Shin  take out|59|10372
+Ramen & Noodles|Shin ramyun - dine in|88|10217
+Mac & Cheese|Bliss|129|10058
+Mac & Cheese|Cheezy Delight Stick|59|10062
+Mac & Cheese|Deluxe|148|10060
+Mac & Cheese|Frittos|69|10061
+Street Food & Sides|Corndog cheese|30|10143
+Street Food & Sides|Corndog Regular|30|10145
+Street Food & Sides|Crabsticks|15|10150
+Street Food & Sides|Fish cake|10|10009
+Street Food & Sides|Fishcake (small)|25|10006
+Street Food & Sides|Fishcake with sauce|35|10141
+Street Food & Sides|Fries|45|10091
+Street Food & Sides|Korean mini Sausage 1pcs|10|10180
+Street Food & Sides|Mini sausage (1)|10|10046
+Street Food & Sides|Mozarella square|35|10492
+Street Food & Sides|Odeng|35|10040
+Street Food & Sides|Shabu balls|15|10049
+Street Food & Sides|Tteokbokki|35|10140
+Street Food & Sides|Tteokbokki(medium)|50|10081
+Drinks|Bear brand sterilize|40|10056
+Drinks|C2 apple solo|25|10113
+Drinks|C2 lemon solo|25|10119
+Drinks|Cobra|35|10029
+Drinks|Coke reg mismo|28|10195
+Drinks|Coke Zero mismo|28|10106
+Drinks|De monte pineapple ace|35|0000
+Drinks|Del Monte pineapple juice|42|10005
+Drinks|Dutch mill|20|10233
+Drinks|Ice tea|15|10109
+Drinks|Juice|15|10044
+Drinks|Milkins banana flavor|49|10201
+Drinks|Milkis apple flavor|49|10116
+Drinks|Milkis original|49|10115
+Drinks|Milkis strawberry|49|10114
+Drinks|Minute maid mismo|25|10108
+Drinks|Mogu mogu coconut|58|10126
+Drinks|Mogu mogu lychee|58|10125
+Drinks|Mogu mogu nata|58|10127
+Drinks|Mogu mogu strawberry|58|10128
+Drinks|Mogu mugu melon|58|10124
+Drinks|Mountain Dew mismo|27|10112
+Drinks|Nestea apple|38|10080
+Drinks|Nestea lemon|38|10082
+Drinks|Pepsi mismo|27|10107
+Drinks|Rite 'n Lite lime|42|10348
+Drinks|Rite n lite lemon|42|10105
+Drinks|Royal mismo|25|10097
+Drinks|Smart C Lemon|39|10086
+Drinks|Smart C orange|39|10085
+Drinks|Sprite 2L|130|10100
+Drinks|Sprite cute|20|10154
+Drinks|Sprite mismo|25|10155
+Drinks|Water|15|10148
+Drinks|Yakult|20|10103
+Snacks & Sweets|Choco crispy|25|10074
+Snacks & Sweets|Choco MALT|13|10132
+Snacks & Sweets|Choco Melt|25|10139
+Snacks & Sweets|Choco Mucho|15|10004
+Snacks & Sweets|Chocolate STICKS|13|10142
+Snacks & Sweets|Chuckie|35|10003
+Snacks & Sweets|Chuckie mini|25|10147
+Snacks & Sweets|Cluten latiao|20|10117
+Snacks & Sweets|Coffee crispy|22|10138
+Snacks & Sweets|Crabs stick flavor|20|10093
+Snacks & Sweets|Crabstick spicy flavor|20|10104
+Snacks & Sweets|Crispy Spice Sheets|15|10011
+Snacks & Sweets|Double mint|5|10021
+Snacks & Sweets|Doublemint 3pcs|10|10075
+Snacks & Sweets|Dried spicy sheet|15|10051
+Snacks & Sweets|Latiao green 20g|25|10426
+Snacks & Sweets|Latiao red 20g|25|10427
+Snacks & Sweets|Latiao yellow 20g|25|10428
+Snacks & Sweets|Lollipop asstd|15|10207
+Snacks & Sweets|Mentos|2|10063
+Snacks & Sweets|Mochi ic|18|10134
+Snacks & Sweets|Quake|15|10053
+Snacks & Sweets|Samanco choco|59|10370
+Snacks & Sweets|Samanco green tea|59|10095
+Snacks & Sweets|Samanco red bean|59|10092
+Snacks & Sweets|Spicy Slice|30|10017
+Snacks & Sweets|Sundae|28|10131
+Snacks & Sweets|Super large stick|20|10118
+Snacks & Sweets|Tropeeca|10|10135
+Snacks & Sweets|Two Colors|18|10137
+Kimchi & Grocery|Butane 1 pc|65|10387
+Kimchi & Grocery|Crabstick 1 pack|145|10378
+Kimchi & Grocery|Kimchi (Large)|100|10182
+Kimchi & Grocery|Kimchi (medium)|50|10183
+Kimchi & Grocery|Kimchi (Small)|30|10181
+Kimchi & Grocery|Namkwan seaweed 1 pcs|20|10089
+Kimchi & Grocery|Namkwang seaweed 3pcs|59|10368
+Kimchi & Grocery|Red pepper paste|75|10033
+Kimchi & Grocery|Siempio hot spicy|108|10350
+Kimchi & Grocery|Soybean paste|70|10034
+Add-ons & Extras|1.5|100|10031
+Add-ons & Extras|Add spam|30|10146
+Add-ons & Extras|Chicken Employee|60|10007
+Add-ons & Extras|Chopsticks per pc|3|10374
+Add-ons & Extras|Cook egg|20|10385
+Add-ons & Extras|Cooking time|35|10015
+Add-ons & Extras|Egg|15|10193
+Add-ons & Extras|Extra Rice|20|10156
+Add-ons & Extras|Samjang Sauce/Gochujang|15|10039
+Add-ons & Extras|T/O box|5|10077

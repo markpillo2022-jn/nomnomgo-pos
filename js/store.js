@@ -47,6 +47,7 @@
         { id: 's_kitchen', name: 'Kitchen', pin: '5555', role: 'kitchen' },
       ],
       categories, groups: groups2, items,
+      menuVer: menu.ver || 0,
       orders: [],
       kitchen: [],
       shifts: [],
@@ -102,10 +103,39 @@
     return defaultData();
   }
 
+  // Apply the menu layout from js/menu-data.js (categories, their order, item order, names, prices, hidden items) once
+  // per layout version, keeping anything the shop added in the app. Returns true when it changed the data.
+  function applyMenuLayout(d) {
+    const M = root.DEFAULT_MENU;
+    if (!M || !M.ver || (d.menuVer || 0) >= M.ver) return false;
+    const copy = (o) => JSON.parse(JSON.stringify(o));
+    const cats = [], catMap = {};
+    for (const mc of M.categories) {
+      let c = d.categories.find((x) => x.id === mc.id) || d.categories.find((x) => x.name.trim().toLowerCase() === mc.name.toLowerCase());
+      if (c) c.name = mc.name; else c = copy(mc);
+      if (!cats.includes(c)) cats.push(c);
+      catMap[mc.id] = c.id;
+    }
+    d.categories.forEach((c) => { if (!cats.includes(c)) cats.push(c); });
+    const used = new Set(), out = [];
+    for (const mi of M.items) {
+      let it = (mi.sku && d.items.find((x) => x.sku === mi.sku && !used.has(x))) || d.items.find((x) => x.id === mi.id && !used.has(x));
+      if (it) {
+        it.name = mi.name; it.active = mi.active;
+        if (Array.isArray(it.variants) && it.variants.length === 1 && !mi.variablePrice) it.variants[0].price = mi.variants[0].price;
+      } else it = copy(mi);
+      it.catId = catMap[mi.catId] || it.catId;
+      used.add(it); out.push(it);
+    }
+    d.items.forEach((x) => { if (!used.has(x)) out.push(x); }); // items added in the app stay, after the sheet's
+    d.categories = cats; d.items = out; d.menuVer = M.ver;
+    return true;
+  }
+
   function save(data) {
     try { localStorage.setItem(KEY, JSON.stringify(data)); return true; }
     catch (e) { console.error('Could not save', e); return false; }
   }
 
-  root.Store = { KEY, load, save, defaultData, uid };
+  root.Store = { KEY, load, save, defaultData, uid, applyMenuLayout };
 })(typeof self !== 'undefined' ? self : this);

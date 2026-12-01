@@ -2,8 +2,9 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 41';
+  const APP_VERSION = '2 Dec 2026 · 42';
   const D = Store.load();
+  if (Store.applyMenuLayout(D)) Store.save(D);
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
   const $ = (s, r = document) => r.querySelector(s);
@@ -2052,7 +2053,8 @@
 
   // Keep screens in sync if the POS is open in two tabs on the same device (e.g. kitchen view in a second window).
   function onSync(ev) {
-    if (ev && ev.changed) Store.save(D);
+    // A menu from a device that has not got the new layout yet: apply it and share it back.
+    if (ev && ev.changed) { if (Store.applyMenuLayout(D)) persist(); else Store.save(D); }
     const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
     if (!UI.user || UI.modal || typing) return;
     if (ev && ev.statusOnly && UI.screen !== 'settings') return;

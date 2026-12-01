@@ -33,9 +33,11 @@ const path = require('path');
   await click('[data-a=open-shift]');
   await click('[data-a=nav][data-v=register]');
 
-  // The real Loyverse menu is loaded (147 items, peso prices)
-  const count = await page.evaluate(() => window.NNG.D.items.length);
-  if (count !== 147) throw new Error('menu items ' + count);
+  // The menu from Mark's sheet is loaded (140 items on sale, peso prices), Korean Bowls second
+  const count = await page.evaluate(() => window.NNG.D.items.filter((i) => i.active).length);
+  if (count !== 140) throw new Error('menu items ' + count);
+  const cats = await page.$$eval('[data-a=cat]', (b) => b.map((x) => x.dataset.v));
+  if (cats[0] !== 'c_chicken' || cats[1] !== 'c_bowls') throw new Error('category order ' + cats.join(','));
   await shot('02-menu');
 
   // Dine-in, table 3: Bucket Chicken ₱399 + 2 Milkis original ₱49

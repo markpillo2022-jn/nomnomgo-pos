@@ -8,7 +8,7 @@
   const META = {
     settings: (D) => D.settings,
     staff: (D) => ({ list: D.staff }),
-    menu: (D) => ({ categories: D.categories, groups: D.groups, items: D.items }),
+    menu: (D) => ({ categories: D.categories, groups: D.groups, items: D.items, ver: D.menuVer || 0 }),
   };
   // The shop's own Firebase project. This web config is public by design; access is protected by login + security rules.
   const SHOP_FIREBASE = {
@@ -83,7 +83,7 @@
     const v = Object.assign({}, data); delete v._ts;
     if (name === 'settings') D.settings = Object.assign(D.settings, v);
     if (name === 'staff') D.staff = v.list || D.staff;
-    if (name === 'menu') { D.categories = v.categories || D.categories; D.groups = v.groups || D.groups; D.items = v.items || D.items; }
+    if (name === 'menu') { D.categories = v.categories || D.categories; D.groups = v.groups || D.groups; D.items = v.items || D.items; D.menuVer = v.ver || 0; }
     D.syncMeta[name] = data._ts || 0;
     sent['meta/' + name] = keyOf(clean(META[name](D)));
     return true;
