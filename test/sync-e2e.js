@@ -47,8 +47,10 @@ const fs = require('fs');
   await tab.dispatchEvent('[data-set=businessName]', 'change');
   await connect(tab, 'wrong');
   await tab.waitForSelector('text=Wrong email or password.');
-  await tab.click('[data-a=sync-off]'); await tab.click('[data-a=confirm-yes]');
-  await connect(tab, 'secret');
+  // After an error the form stays open; a phone-typed email with spaces/capitals still works.
+  await tab.fill('#sync-email', ' Shop@NomNomGo.test\u200B ');
+  await tab.fill('#sync-pass', 'secret');
+  await tab.click('[data-a=sync-connect]');
   await tab.waitForSelector('text=Connected');
   await tab.waitForTimeout(300);
   if (!cloud.has('shops/main/meta/settings') || cloud.get('shops/main/meta/settings').businessName !== 'Seoul-full Bites') fail('tablet should upload its settings: ' + [...cloud.keys()].join(',') + ' ' + (cloud.get('shops/main/meta/settings') || {}).businessName);

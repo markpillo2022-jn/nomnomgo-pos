@@ -144,7 +144,14 @@
       }
     } catch (e) {
       db = null;
-      setState('error', e.code === 'auth/invalid-credential' || e.code === 'auth/wrong-password' || e.code === 'auth/user-not-found' ? 'Wrong email or password.' : (e.message || String(e)));
+      const msgs = {
+        'auth/invalid-credential': 'Wrong email or password.', 'auth/wrong-password': 'Wrong email or password.', 'auth/user-not-found': 'Wrong email or password.',
+        'auth/invalid-email': 'That email is not valid. Check it for typos, then tap Connect again.',
+        'auth/network-request-failed': 'No internet connection. Check the Wi-Fi, then tap Connect again.',
+        'auth/too-many-requests': 'Too many tries. Wait a few minutes, then try again.',
+        'auth/user-disabled': 'This shop login is turned off in Firebase.',
+      };
+      setState('error', msgs[e.code] || (e.message || String(e)));
     }
   }
 
