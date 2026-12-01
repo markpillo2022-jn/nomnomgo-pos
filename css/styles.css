@@ -477,3 +477,11 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
 .kp-dine { color: #2b8a3e; } .kp-take { color: #1864ab; } .kp-deliv { color: #8f5b00; } .kp-quick { color: #5f3dc4; }
 .kbig.done { background: #1f1a17; }
 .klist { gap: 16px; }
+
+/* v·40: 4th kitchen tab SERVED */
+.ktabs { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.ktab { font-size: 12px; height: 58px; }
+.ktab-served { color: #495057; } .ktab-served.on { background: #495057; }
+.kc-served { background: #868e96; color: #fff; }
+.kcard.k-served { opacity: .85; }
+.kwait.served { color: #495057; }

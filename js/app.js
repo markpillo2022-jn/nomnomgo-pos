@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 39';
+  const APP_VERSION = '1 Dec 2026 · 40';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -39,8 +39,8 @@
 
   const isMgr = () => UI.user && UI.user.role === 'manager';
   const isKitchen = () => UI.user && UI.user.role === 'kitchen';
-  // Kitchen steps: new (just paid, phone rings) -> waiting (accepted, in the queue) -> preparing -> ready -> done (cashier tapped Completed)
-  const K_STEPS = { new: 'New', waiting: 'Cooking', preparing: 'Cooking', ready: 'Ready', done: 'Done' };
+  // Kitchen steps: new (just paid, phone rings) -> waiting (accepted, in the queue) -> preparing -> ready -> done (cashier tapped Served)
+  const K_STEPS = { new: 'New', waiting: 'Cooking', preparing: 'Cooking', ready: 'Ready', done: 'Served' };
   const kitchenOf = (o) => D.kitchen.filter((k) => k.orderId === o.id).sort((a, b) => a.createdAt - b.createdAt).pop();
   const settings = () => D.settings;
   const calcSettings = () => ({ gstRate: +D.settings.gstRate || 0, gstInclusive: !!D.settings.gstInclusive, serviceRate: +D.settings.serviceRate || 0, serviceOnTakeaway: !!D.settings.serviceOnTakeaway });
@@ -504,7 +504,7 @@
       return `<button class="card-tile quick-tile ${unpaid ? 'pending unpaid' : 'done quick'}" ${unpaid ? `data-a="open-order" data-v="${o.id}"` : ''}>
         <div class="lbl">Quick order</div>
         <div class="t"><span class="t-num" data-a="card-items" data-v="${o.id}" role="button" aria-label="Show items">${quickNo(o)}</span></div>
-        <div class="s">${unpaid ? 'Not paid' : 'Completed ✓'}</div>
+        <div class="s">${unpaid ? 'Not paid' : 'Served ✓'}</div>
         <div class="times">${o.paidAt ? `Paid ${fmtTime(o.paidAt)}` : `Ordered ${fmtTime(o.createdAt)}`}</div>
         ${mgr ? `<div class="m">${money(totalsOf(o).total)}</div>` : ''}
       </button>`;
@@ -520,7 +520,7 @@
       const ktc = !unpaid && !done ? kitchenOf(o) : null;
       const cls = unpaid ? 'pending unpaid' : done ? 'done ' + typeClass(o.type) : 'pending' + (ktc && ktc.status === 'ready' ? ' ready' : '');
       const kt = !unpaid && !done ? kitchenOf(o) : null;
-      const status = unpaid ? 'Not paid' : done ? `Completed ✓` : kt ? `Kitchen: ${K_STEPS[kt.status || 'new']}` : 'Paid · to serve';
+      const status = unpaid ? 'Not paid' : done ? `Served ✓` : kt ? `Kitchen: ${K_STEPS[kt.status || 'new']}` : 'Paid · to serve';
       return `<button class="card-tile ${cls}" data-a="table-tile" data-v="${c}">
         <div class="lbl">${esc(o.type)}</div>
         <div class="t"><span class="t-num" data-a="card-items" data-v="${o.id}" role="button" aria-label="Show items">${esc(cardTag(c, o))}</span></div>
@@ -541,7 +541,7 @@
       ${noCard.length ? `<h3 style="margin-top:22px">Older orders without a card, not paid yet</h3><div class="card-grid">
         ${noCard.map((o) => `<button class="card-tile pending unpaid" data-a="open-order" data-v="${o.id}"><div class="lbl">${esc(o.type)}</div><div class="t"><span class="t-num" data-a="card-items" data-v="${o.id}" role="button" aria-label="Show items">${orderNo(o)}</span></div><div class="s">Not paid</div></button>`).join('')}
       </div>` : ''}
-      <p class="muted" style="margin-top:16px">Orange = waiting. Tap an orange card to take payment, or tap it when the food has been handed over to mark it <strong>Completed</strong>. When card 30 is used, start again from 1: the second round shows as 1B. Tap the underlined number to see what is in the order.</p>
+      <p class="muted" style="margin-top:16px">Orange = waiting. Tap an orange card to take payment, or tap it when the food has been handed over to mark it <strong>Served</strong>. When card 30 is used, start again from 1: the second round shows as 1B. Tap the underlined number to see what is in the order.</p>
     </div>`;
   }
 
@@ -550,9 +550,11 @@
   function kitchenView() {
     // Phone-first kitchen (design P1): three big tabs New / Cooking / Ready, one big button per order.
     const active = D.kitchen.filter((t) => t.status !== 'done').sort((a, b) => a.createdAt - b.createdAt);
-    const group = (t) => { const st = t.status || 'new'; return st === 'new' ? 'new' : st === 'ready' ? 'ready' : 'cooking'; };
-    const lists = { new: [], cooking: [], ready: [] };
+    const group = (t) => { const st = t.status || 'new'; return st === 'new' ? 'new' : st === 'ready' ? 'ready' : st === 'done' ? 'served' : 'cooking'; };
+    const lists = { new: [], cooking: [], ready: [], served: [] };
     active.forEach((t) => lists[group(t)].push(t));
+    // Served = the cashier tapped Served (food handed over). Today's only, newest first.
+    lists.served = D.kitchen.filter((t) => t.status === 'done' && dayKey(t.doneAt || t.createdAt) === dayKey()).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
     // A new order arriving always jumps to the New tab.
     const newIds = lists.new.map((t) => t.id).join(',');
     if (lists.new.length && newIds !== UI._kSeenNew && lists.new.some((t) => !(UI._kSeenNew || '').includes(t.id))) UI.kTab = 'new';
@@ -562,15 +564,16 @@
       const o = D.orders.find((x) => x.id === t.orderId);
       const g = group(t);
       const num = t.table ? cardTag(t.table, o || t) : o && isQuick(o) ? 'Q ' + quickNo(o) : orderNo(t);
-      const since = g === 'new' ? t.createdAt : g === 'cooking' ? (t.prepAt || t.acceptedAt || t.createdAt) : t.readyAt;
+      const since = g === 'new' ? t.createdAt : g === 'cooking' ? (t.prepAt || t.acceptedAt || t.createdAt) : g === 'served' ? (t.doneAt || t.readyAt) : t.readyAt;
       const btn = g === 'new' ? `<button class="kbig new" data-a="k-step" data-v="${t.id}" data-s="preparing">ACCEPT &amp; COOK</button>`
         : g === 'cooking' ? `<button class="kbig done" data-a="k-step" data-v="${t.id}" data-s="ready">MARK READY</button>`
+        : g === 'served' ? `<div class="kwait served">Handed to the customer ✓${t.doneAt ? ' · took ' + mins(t.doneAt - t.createdAt) : ''}</div>`
         : `<div class="kwait">Waiting for the cashier to hand it over<button class="btn small" data-a="k-step" data-v="${t.id}" data-s="preparing">Back to cooking</button></div>`;
       return `<div class="kcard k-${g} ${g === 'cooking' ? 'kb-sh' + (i % 3) : ''}">
         <div class="kc-head ${g === 'cooking' ? 'kc-sh' + (i % 3) : 'kc-' + g}">
           <span class="kc-num">${esc(num)}</span>
-          <span class="kc-type"><strong class="kc-pill kp-${typeClass(t.type)}">${esc(t.type).toUpperCase()}</strong><small>${g === 'new' ? 'Paid' : g === 'cooking' ? 'Cooking since' : 'Ready at'} ${fmtTime(since)}</small></span>
-          <span class="timer kc-time" data-since="${t.createdAt}">${clock(Date.now() - t.createdAt)}</span>
+          <span class="kc-type"><strong class="kc-pill kp-${typeClass(t.type)}">${esc(t.type).toUpperCase()}</strong><small>${g === 'new' ? 'Paid' : g === 'cooking' ? 'Cooking since' : g === 'served' ? 'Served at' : 'Ready at'} ${fmtTime(since)}</small></span>
+          ${g === 'served' ? '' : `<span class="timer kc-time" data-since="${t.createdAt}">${clock(Date.now() - t.createdAt)}</span>`}
         </div>
         ${t.customer ? `<div class="kc-cust">${esc(t.customer)}</div>` : ''}
         <ul class="kc-lines">${t.lines.map((l, i) => `<li class="${l.done ? 'done' : ''}" data-a="k-line" data-v="${t.id}" data-i="${i}"><span class="q">${l.qty}×</span><span class="n">${esc(l.name)}${l.variant && l.variant !== 'Regular' ? ` (${esc(l.variant)})` : ''}
@@ -580,10 +583,10 @@
     };
     const soundOn = audioCtx && audioCtx.state === 'running';
     const tabBtn = (k, label) => `<button class="ktab ktab-${k} ${tab === k ? 'on' : ''} ${k === 'new' && lists.new.length ? 'hot' : ''}" data-a="k-tab" data-v="${k}"><span>${lists[k].length}</span>${label}</button>`;
-    const empty = { new: 'No new orders. New orders ring and show here.', cooking: 'Nothing cooking right now.', ready: 'No orders waiting for pick-up.' };
+    const empty = { new: 'No new orders. New orders ring and show here.', cooking: 'Nothing cooking right now.', ready: 'No orders waiting for pick-up.', served: 'Nothing served yet today.' };
     return `<div class="page kitchen-page">
       ${soundOn ? '' : `<div class="ksound off">🔇 Tap here to turn the order sound on<span class="grow"></span><button class="btn small" data-a="sound-test">Test</button></div>`}
-      <div class="ktabs">${tabBtn('new', 'NEW')}${tabBtn('cooking', 'COOKING')}${tabBtn('ready', 'READY')}</div>
+      <div class="ktabs">${tabBtn('new', 'NEW')}${tabBtn('cooking', 'COOKING')}${tabBtn('ready', 'READY')}${tabBtn('served', 'SERVED')}</div>
       <div class="klist">${lists[tab].map(ticket).join('') || `<div class="kempty">${empty[tab]}</div>`}</div>
     </div>`;
   }
@@ -913,11 +916,11 @@
         <div class="stat"><div class="k">Take out served</div><div class="v">${take.n}</div><div class="muted">avg ${mins(take.avg)}</div></div>
         <div class="stat"><div class="k">Delivery served</div><div class="v">${del.n}</div><div class="muted">avg ${mins(del.avg)}</div></div>
         <div class="stat"><div class="k">Quick orders</div><div class="v">${quick.n}</div><div class="muted">no waiting time</div></div>
-        <div class="stat"><div class="k">Paid, not marked completed</div><div class="v">${waiting}</div></div>
+        <div class="stat"><div class="k">Paid, not marked served</div><div class="v">${waiting}</div></div>
       </div>
       ${list.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Card</th><th>Order</th><th>Type</th><th>Ordered</th><th>Paid</th><th>Accepted</th><th>Preparing</th><th>Ready</th><th>Served</th><th class="num">Time taken</th></tr></thead><tbody>
       ${list.slice().reverse().map((o) => `<tr><td><strong>${esc(cardTag(o.table, o) || '-')}</strong></td><td>${orderNo(o)}</td><td><span class="pill type-${typeClass(o.type)}">${esc(o.type)}</span></td><td>${fmtTime(o.createdAt)}</td><td>${o.paidAt ? fmtTime(o.paidAt) : '-'}</td>${(() => { const k = kitchenOf(o) || {}; return `<td>${k.acceptedAt ? fmtTime(k.acceptedAt) : '-'}</td><td>${k.prepAt ? fmtTime(k.prepAt) : '-'}</td><td>${k.readyAt ? fmtTime(k.readyAt) : '-'}</td>`; })()}<td>${fmtTime(o.servedAt)}</td><td class="num"><strong>${isQuick(o) ? '-' : mins(o.servedAt - o.createdAt)}</strong></td></tr>`).join('')}
-      </tbody></table></div>` : '<p class="muted">No orders marked completed in this period.</p>'}</div>`;
+      </tbody></table></div>` : '<p class="muted">No orders marked served in this period.</p>'}</div>`;
   }
 
   function shiftCountsCard() {
@@ -1064,8 +1067,9 @@
         <div class="card"><h3 style="margin-top:0">Kitchen order sound</h3>
           <p class="muted" style="font-size:13px">Plays every 2.5 seconds on the kitchen screen until a new order is accepted. Tap ▶ to hear each one. Also turn the tablet's <strong>media volume</strong> all the way up.</p>
           <div class="sound-list">${Object.entries(SOUNDS || {}).map(([k, x]) => `<div class="sound-row ${(settings().alertSound || 'alarm') === k ? 'on' : ''}"><button class="btn small" data-a="sound-test" data-v="${k}" aria-label="Play ${esc(x.name)}">▶</button><span class="grow">${esc(x.name)}</span><button class="btn small ${(settings().alertSound || 'alarm') === k ? 'primary' : ''}" data-a="sound-pick" data-v="${k}">${(settings().alertSound || 'alarm') === k ? 'Selected ✓' : 'Use this'}</button></div>`).join('')}</div>
-          <h4 style="margin:14px 0 6px">When the kitchen marks an order Ready (cashier tablet)</h4>
-          <div class="row" style="gap:8px;align-items:flex-end"><label class="f grow" style="margin:0">Announce<select data-set="readyVoice">${[['voice', 'Bell + voice: “Card 3, ready!”'], ['bell', 'Bell only']].map(([v, l]) => `<option value="${v}" ${(settings().readyVoice || 'voice') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          <h4 style="margin:14px 0 6px">Voice announcements</h4>
+          <p class="muted" style="font-size:13px;margin:0 0 6px">Kitchen phone: “New order! Card 1, dine in.” Cashier tablet: “Card 1, ready!”</p>
+          <div class="row" style="gap:8px;align-items:flex-end"><label class="f grow" style="margin:0">Announce<select data-set="readyVoice">${[['voice', 'Sound + voice'], ['bell', 'Sound only (no voice)']].map(([v, l]) => `<option value="${v}" ${(settings().readyVoice || 'voice') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
           <button class="btn" data-a="voice-test">▶ Test voice</button></div>
           <p class="muted" style="font-size:13px">The voice uses the tablet's media volume too. If it is silent, check Android Settings › Text-to-speech.</p>
           <label class="f">Loudness<select data-set="alertVolume">${[[1, 'Normal'], [2, 'Loud'], [3, 'Maximum']].map(([v, l]) => `<option value="${v}" ${(+settings().alertVolume || 3) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -1122,7 +1126,7 @@
     if (!o) return modalShell('Order', '<p class="muted">This order is no longer here.</p>');
     const title = o.table ? `Card ${esc(cardTag(o.table, o))}` : isQuick(o) ? `Quick order ${quickNo(o)}` : `Order ${orderNo(o)}`;
     const k = kitchenOf(o);
-    const status = o.status === 'open' ? 'Not paid' : o.servedAt ? 'Completed ✓' : k ? 'Kitchen: ' + K_STEPS[k.status || 'new'] : 'Paid';
+    const status = o.status === 'open' ? 'Not paid' : o.servedAt ? 'Served ✓' : k ? 'Kitchen: ' + K_STEPS[k.status || 'new'] : 'Paid';
     const lines = (o.lines || []).map((l) => `<div class="ci-line"><span class="ci-qty">${l.qty}×</span><span class="ci-name">${esc(l.name)}${l.variant && l.variant !== 'Regular' ? ` <span class="muted">(${esc(l.variant)})</span>` : ''}
         ${l.mods && l.mods.length ? `<span class="ci-mods">${l.mods.map((x) => esc(x.name)).join(', ')}</span>` : ''}${l.note ? `<span class="ci-mods">“${esc(l.note)}”</span>` : ''}</span></div>`).join('');
     const count = (o.lines || []).reduce((n, l) => n + l.qty, 0);
@@ -1259,7 +1263,7 @@
     return modalShell(m.justPaid ? `Paid ✓${change ? ` · Change ${money(change)}` : ''}` : `Receipt ${orderNo(o)}`,
       `<div style="background:#eee;padding:12px;border-radius:12px">${receiptHTML(o)}</div>`,
       `${!m.justPaid && (isMgr() || UI.override) && (o.status === 'paid' || o.status === 'part-refunded') ? '<button class="btn danger" data-a="refund" data-v="' + o.id + '">Return / refund</button>' : ''}<span class="grow"></span>
-       ${m.card ? `<button class="btn ok" data-a="free-card" data-v="${o.id}">Completed ✓</button>` : ''}
+       ${m.card ? `<button class="btn ok" data-a="free-card" data-v="${o.id}">Served ✓</button>` : ''}
        ${m.justPaid ? `<button class="btn" data-a="view-paid-order" data-v="${o.id}">View order</button>` : `<button class="btn" data-a="print-receipt" data-v="${o.id}">Print receipt</button>`}
        <button class="btn primary" data-a="close-modal">${m.justPaid ? 'New sale' : 'Close'}</button>`);
   }
@@ -1316,8 +1320,8 @@
   function findModal(m) {
     if (m.paidCard) {
       const o = D.orders.find((x) => x.id === m.orderId) || {};
-      return modalShell(`Card ${esc(m.paidCard)} · ${esc(o.type || '')}`, `<p style="font-size:18px">Paid at ${o.paidAt ? fmtTime(o.paidAt) : '-'}. Waiting ${mins(Date.now() - (o.createdAt || Date.now()))} so far.</p><p class="muted">Tap Completed once the food has been handed to the customer. The card can then be used again.</p>`,
-        `<button class="btn" data-a="close-modal">Not yet</button><button class="btn ok big" data-a="free-card" data-v="${m.orderId}">Completed ✓</button>`);
+      return modalShell(`Card ${esc(m.paidCard)} · ${esc(o.type || '')}`, `<p style="font-size:18px">Paid at ${o.paidAt ? fmtTime(o.paidAt) : '-'}. Waiting ${mins(Date.now() - (o.createdAt || Date.now()))} so far.</p><p class="muted">Tap Served once the food has been handed to the customer. The card can then be used again.</p>`,
+        `<button class="btn" data-a="close-modal">Not yet</button><button class="btn ok big" data-a="free-card" data-v="${m.orderId}">Served ✓</button>`);
     }
     const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
     return modalShell('Find order', `
@@ -1664,7 +1668,7 @@
     'open-order'(v) { loadOrder(v); },
     // After payment: go to the Orders page and show that order's items (no prices).
     'view-paid-order'(v) { UI.screen = 'tickets'; UI.cartOpen = false; UI.modal = { type: 'cardItems', orderId: v }; render(); },
-    'voice-test'() { unlockSound(); playAlert('bell'); setTimeout(() => { if (!sayText('Card 3, ready! Card 3, ready!')) toast('This device has no text-to-speech voice.'); }, 1100); },
+    'voice-test'() { unlockSound(); playAlert('bell'); setTimeout(() => { if (!sayText('New order! Card 1, dine in. Card 3, ready!')) toast('This device has no text-to-speech voice.'); }, 1100); },
     'sound-test'(v) { unlockSound(); setTimeout(() => playAlert(v), 50); if (!v) { UI._keepScroll = true; render(); } },
     'sound-pick'(v) { D.settings.alertSound = v; persist(); unlockSound(); playAlert(v); UI._keepScroll = true; render(); toast('Kitchen sound changed. Other devices get it through sync.'); },
     'card-items'(v) { UI.modal = { type: 'cardItems', orderId: v }; render(); },
@@ -1681,7 +1685,7 @@
       if (o && !o.servedAt) { o.servedAt = Date.now(); o.servedBy = UI.user.name; }
       D.kitchen.forEach((k) => { if (k.orderId === v && k.status !== 'done') { k.status = 'done'; k.doneAt = Date.now(); } });
       persist(); UI.modal = null; render();
-      toast(o ? `Card ${cardTag(o.table, o)} completed${o.servedAt ? ' in ' + mins(o.servedAt - o.createdAt) : ''}.` : 'Completed.');
+      toast(o ? `Card ${cardTag(o.table, o)} served${o.servedAt ? ' in ' + mins(o.servedAt - o.createdAt) : ''}.` : 'Served.');
     },
     'k-line'(v, el) { const k = D.kitchen.find((x) => x.id === v); if (k) { const l = k.lines[+el.dataset.i]; l.done = !l.done; persist(); UI._keepScroll = true; render(); } },
     'k-done'(v) { const k = D.kitchen.find((x) => x.id === v); if (k) { k.status = 'done'; k.doneAt = Date.now(); persist(); UI._keepScroll = true; render(); } },
@@ -2146,11 +2150,29 @@
     const n = readyName(k);
     setTimeout(() => sayText(`${n}, ready! ${n}, ready!`), 1100);
   }
+  // Kitchen phone: a new paid order is announced "New order! Card 1, dine in." (twice) and repeated about every 15 s until accepted.
+  const kSaid = {}; let lastKSay = 0, quietUntil = 0;
+  function newOrderText(k) { return `New order! ${readyName(k)}${k.type && !/quick/i.test(k.type) ? ', ' + (/deliv/i.test(k.type) ? 'for delivery' : k.type.toLowerCase()) : ''}.`; }
+  function announceNew(list) {
+    if ((settings().readyVoice || 'voice') !== 'voice' || !list.length) return false;
+    const txt = list.slice(0, 3).map(newOrderText).join(' ');
+    if (!sayText(txt + ' ' + txt)) return false;
+    lastKSay = Date.now(); quietUntil = Date.now() + 6000 * Math.min(list.length, 3);
+    return true;
+  }
   let readySeen = null;
   setInterval(() => {
     if (!UI.user) return;
     const ringing = (isKitchen() || (isMgr() && UI.screen === 'kitchen')) && D.kitchen.some((k) => (k.status || 'new') === 'new');
-    if (ringing) { playAlert(); if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]); }
+    if (ringing) {
+      const news = D.kitchen.filter((k) => (k.status || 'new') === 'new').sort((a, b) => a.createdAt - b.createdAt);
+      const fresh = news.filter((k) => !kSaid[k.id]);
+      fresh.forEach((k) => { kSaid[k.id] = 1; });
+      if (fresh.length) { playAlert(); setTimeout(() => announceNew(fresh), 1200); }
+      else if (Date.now() - lastKSay > 15000 && Date.now() > quietUntil) { if (!announceNew(news)) playAlert(); }
+      else if (Date.now() > quietUntil) playAlert();
+      if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]);
+    }
     const ready = D.kitchen.filter((k) => k.status === 'ready').map((k) => k.id);
     const fresh = readySeen && !isKitchen() ? D.kitchen.filter((k) => k.status === 'ready' && !readySeen.includes(k.id)) : [];
     if (fresh.length) { fresh.forEach((k, i) => setTimeout(() => announceReady(k), i * 5000)); toast(fresh.map(readyName).join(', ') + ' ready to serve.'); if (UI.screen === 'tickets' && !UI.modal) { UI._keepScroll = true; render(); } }
