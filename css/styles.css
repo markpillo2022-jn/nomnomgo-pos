@@ -468,3 +468,12 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
 .kbig.new { background: #e03131; } .kbig.ok { background: #2f9e44; }
 .kwait { display: flex; align-items: center; gap: 10px; padding: 10px 14px 14px; color: #2b8a3e; font-weight: 700; font-size: 14px; justify-content: space-between; }
 .kempty { padding: 28px 16px; text-align: center; color: var(--muted); font-weight: 600; border: 2px dashed var(--line); border-radius: 16px; }
+
+/* Kitchen v·38: stage colours on the card head (new red, cooking orange shades, ready green); order type is a small pill */
+.kc-new { background: #e03131; color: #fff; } .kc-ready { background: #2f9e44; color: #fff; }
+.kc-sh0 { background: #e8590c; color: #fff; } .kc-sh1 { background: #ffa94d; color: #1f1a17; } .kc-sh2 { background: #ffd8a8; color: #1f1a17; }
+.kcard.kb-sh0 { border: 3px solid #e8590c; } .kcard.kb-sh1 { border: 3px solid #ffa94d; } .kcard.kb-sh2 { border: 3px solid #ffd8a8; }
+.kc-pill { align-self: flex-start; padding: 2px 10px; border-radius: 999px; background: #fff; font-size: 12px; font-weight: 800; margin-bottom: 2px; }
+.kp-dine { color: #2b8a3e; } .kp-take { color: #1864ab; } .kp-deliv { color: #8f5b00; } .kp-quick { color: #5f3dc4; }
+.kbig.done { background: #1f1a17; }
+.klist { gap: 16px; }

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 37';
+  const APP_VERSION = '1 Dec 2026 · 38';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -558,18 +558,18 @@
     if (lists.new.length && newIds !== UI._kSeenNew && lists.new.some((t) => !(UI._kSeenNew || '').includes(t.id))) UI.kTab = 'new';
     UI._kSeenNew = newIds;
     let tab = UI.kTab || (lists.new.length ? 'new' : 'cooking');
-    const ticket = (t) => {
+    const ticket = (t, i) => {
       const o = D.orders.find((x) => x.id === t.orderId);
       const g = group(t);
       const num = t.table ? cardTag(t.table, o || t) : o && isQuick(o) ? 'Q ' + quickNo(o) : orderNo(t);
       const since = g === 'new' ? t.createdAt : g === 'cooking' ? (t.prepAt || t.acceptedAt || t.createdAt) : t.readyAt;
       const btn = g === 'new' ? `<button class="kbig new" data-a="k-step" data-v="${t.id}" data-s="preparing">ACCEPT &amp; COOK</button>`
-        : g === 'cooking' ? `<button class="kbig ok" data-a="k-step" data-v="${t.id}" data-s="ready">READY ✓</button>`
+        : g === 'cooking' ? `<button class="kbig done" data-a="k-step" data-v="${t.id}" data-s="ready">MARK READY</button>`
         : `<div class="kwait">Waiting for the cashier to hand it over<button class="btn small" data-a="k-step" data-v="${t.id}" data-s="preparing">Back to cooking</button></div>`;
-      return `<div class="kcard k-${g}">
-        <div class="kc-head kc-${typeClass(t.type)}">
+      return `<div class="kcard k-${g} ${g === 'cooking' ? 'kb-sh' + (i % 3) : ''}">
+        <div class="kc-head ${g === 'cooking' ? 'kc-sh' + (i % 3) : 'kc-' + g}">
           <span class="kc-num">${esc(num)}</span>
-          <span class="kc-type"><strong>${esc(t.type).toUpperCase()}</strong><small>${g === 'new' ? 'Paid' : g === 'cooking' ? 'Cooking since' : 'Ready at'} ${fmtTime(since)}</small></span>
+          <span class="kc-type"><strong class="kc-pill kp-${typeClass(t.type)}">${esc(t.type).toUpperCase()}</strong><small>${g === 'new' ? 'Paid' : g === 'cooking' ? 'Cooking since' : 'Ready at'} ${fmtTime(since)}</small></span>
           <span class="timer kc-time" data-since="${t.createdAt}">${clock(Date.now() - t.createdAt)}</span>
         </div>
         ${t.customer ? `<div class="kc-cust">${esc(t.customer)}</div>` : ''}
