@@ -120,8 +120,8 @@ const path = require('path');
   await click('[data-a=free-card]');
   await click('[data-a=table-tile][data-v="2"]');
   await click('[data-a=free-card]');
-  if (!(await page.$('.card-tile.done.dine[data-v="3"]'))) throw new Error('card 3 should be completed (green)');
-  if (!(await page.$('.card-tile.done.take[data-v="2"]'))) throw new Error('card 2 should be completed (blue)');
+  if (!(await page.$('.card-tile.done.dine[data-card="3"]'))) throw new Error('card 3 should be completed (green)');
+  if (!(await page.$('.card-tile.done.take[data-card="2"]'))) throw new Error('card 2 should be completed (blue)');
   await shot('05d-completed');
 
   // Settle table 3: GCash ₱200 + Card for the rest

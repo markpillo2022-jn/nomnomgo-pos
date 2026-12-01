@@ -485,3 +485,6 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
 .kc-served { background: #868e96; color: #fff; }
 .kcard.k-served { opacity: .85; }
 .kwait.served { color: #495057; }
+
+.card-grid .round-head { grid-column: 1 / -1; margin: 10px 0 0; font-weight: 800; font-size: 15px; color: #4b443f; border-bottom: 2px solid var(--line); padding-bottom: 4px; }
+.card-grid .round-head:first-child { margin-top: 0; }

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 40';
+  const APP_VERSION = '1 Dec 2026 · 41';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -493,10 +493,12 @@
     const today = dayKey();
     const todays = D.orders.filter((o) => dayKey(o.createdAt) === today && o.status !== 'void');
     const quicks = todays.filter((o) => isQuick(o) && !o.table).sort((a, b) => a.createdAt - b.createdAt);
-    const after = {}; // card number -> quick orders that came right after it
+    // Which round an order's card is in: 0 = 1..30, 1 = 1B..30B, 2 = 1C..30C ...
+    const roundOf = (o) => o.cardSeq ? Math.floor((o.cardSeq - 1) / n) : Math.max(0, cardOrdersOn(o.table, today).findIndex((x) => x.id === o.id));
+    const after = {}; // card slot (e.g. "3|1" = 3B) -> quick orders that came right after it
     quicks.forEach((q) => {
       const prev = todays.filter((o) => o.table && o.createdAt <= q.createdAt).sort((a, b) => b.createdAt - a.createdAt)[0];
-      const key = prev ? prev.table : '0';
+      const key = prev ? prev.table + '|' + roundOf(prev) : '0';
       (after[key] = after[key] || []).push(q);
     });
     const quickTile = (o) => {
@@ -510,26 +512,31 @@
       </button>`;
     };
     const quickAfter = (c) => (after[c] || []).map(quickTile).join('');
-    const tiles = quickAfter('0') + Array.from({ length: n }, (_, i) => {
-      const c = String(i + 1);
-      const list = cardOrdersOn(c, today);
-      const o = list[list.length - 1];
-      if (!o) return `<button class="card-tile free" data-a="table-tile" data-v="${c}"><div class="lbl">&nbsp;</div><div class="t">${c}</div><div class="s">Free</div></button>` + quickAfter(c);
+    // Every card slot is its own box: 1..30, then 1B..30B, then 1C..30C (more rounds appear if used).
+    const usedRounds = todays.filter((o) => o.table).reduce((m, o) => Math.max(m, roundOf(o)), 0);
+    const rounds = Math.max(3, usedRounds + 1);
+    const slot = (c, r) => {
+      const o = cardOrdersOn(c, today).find((x) => roundOf(x) === r);
+      const tag = c + (ROUND[r] !== undefined ? ROUND[r] : '+' + r);
+      if (!o) return `<button class="card-tile free" data-a="table-tile" data-v="${c}"><div class="lbl">&nbsp;</div><div class="t">${tag}</div><div class="s">Free</div></button>`;
       const unpaid = o.status === 'open';
       const done = !!o.servedAt || !(o.status === 'open' || o.status === 'paid');
-      const ktc = !unpaid && !done ? kitchenOf(o) : null;
-      const cls = unpaid ? 'pending unpaid' : done ? 'done ' + typeClass(o.type) : 'pending' + (ktc && ktc.status === 'ready' ? ' ready' : '');
       const kt = !unpaid && !done ? kitchenOf(o) : null;
+      const cls = unpaid ? 'pending unpaid' : done ? 'done ' + typeClass(o.type) : 'pending' + (kt && kt.status === 'ready' ? ' ready' : '');
       const status = unpaid ? 'Not paid' : done ? `Served ✓` : kt ? `Kitchen: ${K_STEPS[kt.status || 'new']}` : 'Paid · to serve';
-      return `<button class="card-tile ${cls}" data-a="table-tile" data-v="${c}">
+      // A served box opens that order (not whatever is on the card now).
+      const act = done ? (mgr ? `data-a="view-receipt" data-v="${o.id}"` : `data-a="card-items" data-v="${o.id}"`) : `data-a="table-tile" data-v="${c}"`;
+      return `<button class="card-tile ${cls}" ${act} data-card="${c}">
         <div class="lbl">${esc(o.type)}</div>
-        <div class="t"><span class="t-num" data-a="card-items" data-v="${o.id}" role="button" aria-label="Show items">${esc(cardTag(c, o))}</span></div>
+        <div class="t"><span class="t-num" data-a="card-items" data-v="${o.id}" role="button" aria-label="Show items">${esc(tag)}</span></div>
         <div class="s">${status}</div>
         <div class="times">${o.paidAt ? `Paid ${fmtTime(o.paidAt)}` : `Ordered ${fmtTime(o.createdAt)}`}${o.servedAt ? `<br>Served ${fmtTime(o.servedAt)}<br><strong>Took ${mins(o.servedAt - o.createdAt)}</strong>` : ''}</div>
         ${done ? '' : `<div class="timer" data-since="${o.createdAt}">${clock(Date.now() - o.createdAt)}</div>`}
         ${mgr ? `<div class="m">${money(totalsOf(o).total)} · ${orderNo(o)}</div>` : ''}
-      </button>` + quickAfter(c);
-    }).join('');
+      </button>`;
+    };
+    const tiles = n ? quickAfter('0') + Array.from({ length: rounds }, (_, r) => `<div class="round-head">Cards 1${ROUND[r] || ''} – ${n}${ROUND[r] || ''}</div>` +
+      Array.from({ length: n }, (_, i) => { const c = String(i + 1); return slot(c, r) + quickAfter(c + '|' + r); }).join('')).join('') : '';
     const noCard = openOrders().filter((o) => !o.table && !isQuick(o));
     const served = D.orders.filter((o) => o.servedAt && dayKey(o.servedAt) === today);
     const cnt = (re) => served.filter((o) => re.test(o.type)).length;
@@ -541,7 +548,7 @@
       ${noCard.length ? `<h3 style="margin-top:22px">Older orders without a card, not paid yet</h3><div class="card-grid">
         ${noCard.map((o) => `<button class="card-tile pending unpaid" data-a="open-order" data-v="${o.id}"><div class="lbl">${esc(o.type)}</div><div class="t"><span class="t-num" data-a="card-items" data-v="${o.id}" role="button" aria-label="Show items">${orderNo(o)}</span></div><div class="s">Not paid</div></button>`).join('')}
       </div>` : ''}
-      <p class="muted" style="margin-top:16px">Orange = waiting. Tap an orange card to take payment, or tap it when the food has been handed over to mark it <strong>Served</strong>. When card 30 is used, start again from 1: the second round shows as 1B. Tap the underlined number to see what is in the order.</p>
+      <p class="muted" style="margin-top:16px">Orange = waiting. Tap an orange card to take payment, or tap it when the food has been handed over to mark it <strong>Served</strong>. After card 30 the next order gets 1B, then 2B ... 30B, then 1C ... 30C. Tap the underlined number to see what is in the order.</p>
     </div>`;
   }
 
