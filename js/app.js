@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1 Dec 2026 · 38';
+  const APP_VERSION = '1 Dec 2026 · 39';
   const D = Store.load();
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
@@ -1064,6 +1064,10 @@
         <div class="card"><h3 style="margin-top:0">Kitchen order sound</h3>
           <p class="muted" style="font-size:13px">Plays every 2.5 seconds on the kitchen screen until a new order is accepted. Tap ▶ to hear each one. Also turn the tablet's <strong>media volume</strong> all the way up.</p>
           <div class="sound-list">${Object.entries(SOUNDS || {}).map(([k, x]) => `<div class="sound-row ${(settings().alertSound || 'alarm') === k ? 'on' : ''}"><button class="btn small" data-a="sound-test" data-v="${k}" aria-label="Play ${esc(x.name)}">▶</button><span class="grow">${esc(x.name)}</span><button class="btn small ${(settings().alertSound || 'alarm') === k ? 'primary' : ''}" data-a="sound-pick" data-v="${k}">${(settings().alertSound || 'alarm') === k ? 'Selected ✓' : 'Use this'}</button></div>`).join('')}</div>
+          <h4 style="margin:14px 0 6px">When the kitchen marks an order Ready (cashier tablet)</h4>
+          <div class="row" style="gap:8px;align-items:flex-end"><label class="f grow" style="margin:0">Announce<select data-set="readyVoice">${[['voice', 'Bell + voice: “Card 3, ready!”'], ['bell', 'Bell only']].map(([v, l]) => `<option value="${v}" ${(settings().readyVoice || 'voice') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          <button class="btn" data-a="voice-test">▶ Test voice</button></div>
+          <p class="muted" style="font-size:13px">The voice uses the tablet's media volume too. If it is silent, check Android Settings › Text-to-speech.</p>
           <label class="f">Loudness<select data-set="alertVolume">${[[1, 'Normal'], [2, 'Loud'], [3, 'Maximum']].map(([v, l]) => `<option value="${v}" ${(+settings().alertVolume || 3) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         </div>
         <div class="card"><h3 style="margin-top:0">Receipt printer</h3>
@@ -1660,6 +1664,7 @@
     'open-order'(v) { loadOrder(v); },
     // After payment: go to the Orders page and show that order's items (no prices).
     'view-paid-order'(v) { UI.screen = 'tickets'; UI.cartOpen = false; UI.modal = { type: 'cardItems', orderId: v }; render(); },
+    'voice-test'() { unlockSound(); playAlert('bell'); setTimeout(() => { if (!sayText('Card 3, ready! Card 3, ready!')) toast('This device has no text-to-speech voice.'); }, 1100); },
     'sound-test'(v) { unlockSound(); setTimeout(() => playAlert(v), 50); if (!v) { UI._keepScroll = true; render(); } },
     'sound-pick'(v) { D.settings.alertSound = v; persist(); unlockSound(); playAlert(v); UI._keepScroll = true; render(); toast('Kitchen sound changed. Other devices get it through sync.'); },
     'card-items'(v) { UI.modal = { type: 'cardItems', orderId: v }; render(); },
@@ -2110,17 +2115,45 @@
     try { freqs.forEach((f, i) => tone(audioCtx.currentTime + i * len, f, len, 'square')); } catch (e) { /* ignore */ }
   }
   // Browsers only allow sound after a tap: any tap on the page turns it on (also after the app reopens signed in).
-  document.addEventListener('pointerdown', () => { unlockSound(); if (UI.user && isKitchen()) keepAwake(); }, true);
+  document.addEventListener('pointerdown', () => { if (!voiceUnlocked && window.speechSynthesis) { voiceUnlocked = true; try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) { /* ignore */ } } unlockSound(); if (UI.user && isKitchen()) keepAwake(); }, true);
   let wakeLock = null;
   async function keepAwake() { try { if (navigator.wakeLock && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch (e) { /* not supported */ } }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && isKitchen()) keepAwake(); });
+  // Cashier tablet: when the kitchen marks an order Ready, a bell plays and the tablet SAYS it, e.g. "Card 3, ready!" (twice).
+  // Uses the phone/tablet's built-in voice (no internet needed on most Android devices).
+  let voiceUnlocked = false;
+  function sayText(text) {
+    try {
+      if (!window.speechSynthesis) return false;
+      const u = new SpeechSynthesisUtterance(text);
+      const vs = speechSynthesis.getVoices();
+      const v = vs.find((x) => /en[-_]PH/i.test(x.lang)) || vs.find((x) => /^en/i.test(x.lang) && /female|google/i.test(x.name)) || vs.find((x) => /^en/i.test(x.lang));
+      if (v) u.voice = v;
+      u.lang = (v && v.lang) || 'en-US'; u.volume = 1; u.rate = 0.9; u.pitch = 1;
+      speechSynthesis.speak(u); return true;
+    } catch (e) { return false; }
+  }
+  function readyName(k) {
+    const o = D.orders.find((x) => x.id === k.orderId);
+    if (k.table) return 'Card ' + String(cardTag(k.table, o || k)).replace(/^(\d+)([A-Z])$/, '$1 $2');
+    if (o && isQuick(o)) return 'Quick order ' + (+quickNo(o) || quickNo(o));
+    return 'Order ' + orderNo(k);
+  }
+  function announceReady(k) {
+    const mode = settings().readyVoice || 'voice';
+    playAlert('bell');
+    if (mode !== 'voice') return;
+    const n = readyName(k);
+    setTimeout(() => sayText(`${n}, ready! ${n}, ready!`), 1100);
+  }
   let readySeen = null;
   setInterval(() => {
     if (!UI.user) return;
     const ringing = (isKitchen() || (isMgr() && UI.screen === 'kitchen')) && D.kitchen.some((k) => (k.status || 'new') === 'new');
     if (ringing) { playAlert(); if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]); }
     const ready = D.kitchen.filter((k) => k.status === 'ready').map((k) => k.id);
-    if (readySeen && !isKitchen() && ready.some((id) => !readySeen.includes(id))) { beep([660, 990], 0.25); toast('An order is ready to serve.'); if (UI.screen === 'tickets' && !UI.modal) { UI._keepScroll = true; render(); } }
+    const fresh = readySeen && !isKitchen() ? D.kitchen.filter((k) => k.status === 'ready' && !readySeen.includes(k.id)) : [];
+    if (fresh.length) { fresh.forEach((k, i) => setTimeout(() => announceReady(k), i * 5000)); toast(fresh.map(readyName).join(', ') + ' ready to serve.'); if (UI.screen === 'tickets' && !UI.modal) { UI._keepScroll = true; render(); } }
     readySeen = ready;
   }, 2500);
   // Another tab/window on this device changed the data (e.g. kitchen and cashier side by side): reload it.
