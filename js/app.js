@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 46';
+  const APP_VERSION = '2 Dec 2026 · 47';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -585,12 +585,14 @@
       const g = group(t);
       const num = t.table ? cardTag(t.table, o || t) : o && isQuick(o) ? 'Q ' + quickNo(o) : orderNo(t);
       const since = g === 'new' ? t.createdAt : g === 'cooking' ? (t.prepAt || t.acceptedAt || t.createdAt) : g === 'served' ? (t.doneAt || t.readyAt) : t.readyAt;
-      const btn = g === 'new' ? `<button class="kbig new" data-a="k-step" data-v="${t.id}" data-s="preparing">ACCEPT &amp; COOK</button>`
+      const btn = g === 'new' ? `<button class="kbig new kn-${i % 3}" data-a="k-step" data-v="${t.id}" data-s="preparing">ACCEPT &amp; COOK</button>`
         : g === 'cooking' ? `<button class="kbig done" data-a="k-step" data-v="${t.id}" data-s="ready">MARK READY</button>`
         : g === 'served' ? `<div class="kwait served">Handed to the customer ✓${t.doneAt ? ' · took ' + mins(t.doneAt - t.createdAt) : ''}</div>`
         : `<div class="kwait">Waiting for the cashier to hand it over<button class="btn small" data-a="k-step" data-v="${t.id}" data-s="preparing">Back to cooking</button></div>`;
-      return `<div class="kcard k-${g} ${g === 'cooking' ? 'kb-sh' + (i % 3) : ''}">
-        <div class="kc-head ${g === 'cooking' ? 'kc-sh' + (i % 3) : 'kc-' + g}">
+      // New and cooking cards cycle through 3 shades of their colour so neighbouring orders look different.
+      const shade = g === 'cooking' ? 'sh' + (i % 3) : g === 'new' ? 'nr' + (i % 3) : '';
+      return `<div class="kcard k-${g} ${shade ? 'kb-' + shade : ''}">
+        <div class="kc-head ${shade ? 'kc-' + shade : 'kc-' + g}">
           <span class="kc-num">${esc(num)}</span>
           <span class="kc-type"><strong class="kc-pill kp-${typeClass(t.type)}">${esc(t.type).toUpperCase()}</strong><small>${g === 'new' ? 'Paid' : g === 'cooking' ? 'Cooking since' : g === 'served' ? 'Served at' : 'Ready at'} ${fmtTime(since)}</small></span>
           ${g === 'served' ? '' : `<span class="timer kc-time" data-since="${t.createdAt}">${clock(Date.now() - t.createdAt)}</span>`}
