@@ -554,3 +554,15 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
 .att-live { color: #2b8a3e; font-size: 12px; font-weight: 700; }
 .att-p-work { background: #ebfbee; color: #2b8a3e; } .att-p-lunch { background: #fff4e6; color: #d9480f; } .att-p-coffee { background: #f3e9df; color: #8d5524; }
 .att-table td { vertical-align: top; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 14px; }
+.pay-ot { color: #d9480f; font-weight: 800; } .pay-late { color: #c92a2a; font-weight: 700; }
+.pay-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.att-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-items: start; }
+.att-card { background: #fff; border-radius: 18px; padding: 16px; box-shadow: 0 2px 8px rgba(0,0,0,.06); cursor: pointer; }
+.att-card.open { grid-column: 1 / -1; }
+.att-ch { display: flex; align-items: center; justify-content: space-between; } .att-ch b { font-size: 20px; }
+.att-tl { margin: 10px 0; font-size: 14px; } .att-tl div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px dashed #eee; } .att-tl b { text-align: right; }
+.att-bar { height: 10px; border-radius: 6px; background: #eee; overflow: hidden; display: flex; margin: 8px 0 6px; } .att-bar i { display: block; height: 100%; }
+.att-sum { display: flex; justify-content: space-between; align-items: center; font-size: 14px; font-weight: 600; } .att-sum strong { font-size: 18px; }
+.att-per { background: #f8f5f2; border-radius: 12px; padding: 10px 12px; margin-top: 12px; } .att-per .big { font-size: 26px; font-weight: 800; color: #2b8a3e; line-height: 1.2; }
+.att-days { margin-top: 12px; overflow-x: auto; }

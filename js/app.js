@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 55';
+  const APP_VERSION = '2 Dec 2026 · 56';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -385,32 +385,86 @@
     return '<span class="pill att-p-work">Working</span>';
   }
 
-  // Owner-only Attendance tab: one day at a time (live hours), plus the month's totals per person.
+  // Pay rules (Mark, 2 Dec 2026): ₱400 a day for the 8:00–5:00 shift, everything counted by the minute.
+  // Each minute late after the start, and each minute timed out before the end, costs the penalty rate (₱1).
+  // Time worked after the shift end is overtime at ₱60 an hour. All of these are editable in Settings.
+  function payCfg() {
+    const s = D.settings, num = (v, d) => (v === undefined || v === null || v === '' || isNaN(Number(v)) ? d : Number(v));
+    return { rate: num(s.payDaily, 400), ot: num(s.payOtHour, 60), pen: num(s.payLateMin, 1), start: s.shiftStart || '08:00', end: s.shiftEnd || '17:00' };
+  }
+  const atClock = (t, hm) => { const d = new Date(t); const [h, m] = String(hm).split(':').map(Number); d.setHours(h || 0, m || 0, 0, 0); return d.getTime(); };
+  function payDay(x, now = Date.now()) {
+    const c = payCfg();
+    if (!x || !x.in) return { late: 0, early: 0, ot: 0, pay: 0, otPay: 0, penalty: 0 };
+    const s0 = atClock(x.in, c.start), s1 = atClock(x.in, c.end);
+    // A record left open from an earlier day (forgot to time out) gets no overtime until the owner fixes it.
+    const stale = !x.out && dayKey(x.in) !== dayKey(now);
+    const end = x.out || (stale ? Math.min(s1, now) : now);
+    const late = Math.max(0, Math.floor((x.in - s0) / 60000));
+    const early = x.out ? Math.max(0, Math.floor((s1 - x.out) / 60000)) : 0;
+    const ot = Math.max(0, Math.floor((end - Math.max(s1, x.in)) / 60000));
+    const penalty = (late + early) * c.pen, otPay = Math.round(ot / 60 * c.ot * 100) / 100;
+    return { late, early, ot, penalty, otPay, pay: Math.max(0, c.rate - penalty + otPay) };
+  }
+  const minsM = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`);
+  // Pay periods: 1st–15th and 16th–end of the month.
+  function payPeriod(t = Date.now()) {
+    const d = new Date(t), y = d.getFullYear(), mo = d.getMonth(), first = d.getDate() <= 15;
+    const a = new Date(y, mo, first ? 1 : 16).getTime(), b = first ? new Date(y, mo, 16).getTime() : new Date(y, mo + 1, 1).getTime();
+    const last = new Date(b - 864e5).getDate();
+    return { a, b, label: `${first ? 1 : 16}–${last} ${MONTH_NAMES[mo]} ${y}` };
+  }
+  // Owner-only Attendance tab, design 2 (Mark, 2 Dec 2026): one card per staff member with the day's punches,
+  // a time bar, late / early out / overtime, the day's pay, and their pay so far this pay period.
   function attendanceAdminView() {
     const day = UI.attDay || dayKey();
     const d0 = new Date(day + 'T00:00'), a = d0.getTime(), b = a + 864e5;
-    const list = D.attendance.filter((x) => x.in >= a && x.in < b).sort((x, y) => x.in - y.in);
     const isToday = day === dayKey();
-    const m0 = new Date(d0.getFullYear(), d0.getMonth(), 1).getTime(), m1 = new Date(d0.getFullYear(), d0.getMonth() + 1, 1).getTime();
-    const month = D.attendance.filter((x) => x.in >= m0 && x.in < m1);
-    const names = [...new Set(crew().map((c) => c.name).concat(month.map((x) => x.name)))];
-    const mrows = names.map((n) => { const r = month.filter((x) => x.name === n); return { n, days: new Set(r.map((x) => dayKey(x.in))).size, ms: r.reduce((t, x) => t + workedMs(x), 0), open: r.filter((x) => !x.out && dayKey(x.in) !== dayKey()).length }; });
+    const per = payPeriod(a), c = payCfg();
+    const inRange = (x, s, e) => x.in >= s && x.in < e;
+    const names = [...new Set(crew().map((p) => p.name).concat(D.attendance.filter((x) => inRange(x, per.a, per.b)).map((x) => x.name)))];
+    const sumPay = (rs) => rs.reduce((t, x) => { const p = payDay(x); t.pay += p.pay; t.pen += p.penalty; t.ot += p.otPay; t.otMin += p.ot; t.late += p.late + p.early; return t; }, { pay: 0, pen: 0, ot: 0, otMin: 0, late: 0 });
+    const shiftMs = atClock(a, c.end) - atClock(a, c.start) || 9 * 3600e3;
+    const card = (n) => {
+      const recs = D.attendance.filter((x) => x.name === n && inRange(x, a, b)).sort((x, y) => x.in - y.in);
+      const r = recs[recs.length - 1];
+      const status = !r ? '<span class="pill">Off</span>' : !r.out && dayKey(r.in) !== dayKey() ? '<span class="pill" style="color:var(--bad)">Forgot to time out</span>' : attStatus(r);
+      const day$ = sumPay(recs), p = r ? payDay(r) : null;
+      const span = recs.reduce((t, x) => t + ((x.out || Date.now()) - x.in), 0);
+      const otMs = Math.min(span, day$.otMin * 60000), base = Math.max(0, span - otMs);
+      const prs = D.attendance.filter((x) => x.name === n && inRange(x, per.a, per.b));
+      const per$ = sumPay(prs), days = new Set(prs.map((x) => dayKey(x.in))).size;
+      const open = UI.attOpen === n;
+      const row = (l, v) => `<div><span>${l}</span><b>${v}</b></div>`;
+      return `<div class="att-card${open ? ' open' : ''}" data-a="att-open" data-v="${esc(n)}">
+        <div class="att-ch"><b>${esc(n)}</b>${status}</div>
+        <div class="att-tl">
+          ${row('Time in', r ? fmtTime(r.in) + (p.late ? ` <span class="pay-late">${p.late}m late</span>` : '') : '-')}
+          ${row('Lunch', r ? breakText(r, 'lunch') : '-')}
+          ${row('Coffee', r ? breakText(r, 'coffee') : '-')}
+          ${row('Time out', r && r.out ? fmtTime(r.out) + (p.early ? ` <span class="pay-late">${p.early}m early</span>` : '') : '-')}
+        </div>
+        <div class="att-bar">${r ? `<i style="width:${Math.min(100, base / shiftMs * 100)}%;background:#2f9e44"></i><i style="width:${Math.min(30, otMs / shiftMs * 100)}%;background:#f08c00"></i>` : ''}</div>
+        <div class="att-sum"><span>${r ? hrs(recs.reduce((t, x) => t + workedMs(x), 0)) : '-'}${r && !r.out ? ' <span class="att-live">live</span>' : ''}</span>
+          <span>${day$.otMin ? `<span class="pay-ot">OT ${minsM(day$.otMin)}</span>` : day$.late ? `<span class="pay-late">−${money(day$.pen)}</span>` : '<span class="muted">no OT</span>'}</span>
+          <strong>${r ? money(day$.pay) : money(0)}</strong></div>
+        ${r && (day$.pen || day$.ot) ? `<div class="muted" style="font-size:12px;text-align:right">${money(c.rate * recs.length)}${day$.pen ? ` − ${money(day$.pen)} late/early` : ''}${day$.ot ? ` + ${money(day$.ot)} OT` : ''}</div>` : ''}
+        <div class="att-per"><div class="muted" style="font-size:12px">${per.label} so far · ${days} day${days === 1 ? '' : 's'}</div>
+          <div class="big">${money(per$.pay)}</div>
+          <div class="muted" style="font-size:12px">${money(c.rate * prs.length)} days${per$.pen ? ` − ${money(per$.pen)} late/early` : ''} + ${money(per$.ot)} OT</div></div>
+        ${open ? `<div class="att-days"><table><thead><tr><th>Day</th><th>In</th><th>Out</th><th class="num">Late</th><th class="num">OT</th><th class="num">Pay</th></tr></thead><tbody>
+          ${prs.sort((x, y) => x.in - y.in).map((x) => { const q = payDay(x); const dd = new Date(x.in); return `<tr><td>${WDAYS_LONG[dd.getDay()].slice(0, 3)} ${dd.getDate()}</td><td>${fmtTime(x.in)}</td><td>${x.out ? fmtTime(x.out) : '-'}</td><td class="num">${q.late + q.early ? `<span class="pay-late">${q.late + q.early}m</span>` : '-'}</td><td class="num">${q.ot ? `<span class="pay-ot">${minsM(q.ot)}</span>` : '-'}</td><td class="num"><strong>${money(q.pay)}</strong></td></tr>`; }).join('') || '<tr><td colspan="6" class="muted">No days yet.</td></tr>'}
+          </tbody></table></div>` : `<div class="muted" style="font-size:12px;margin-top:8px;text-align:center">Tap to see every day this pay period</div>`}
+      </div>`;
+    };
     return `<div class="page">
       <div class="row wrap"><h2 class="grow" style="margin:0">Attendance</h2><button class="btn small" data-a="att-csv">Export CSV</button></div>
       <div class="period-nav"><button data-a="att-day" data-v="-1" aria-label="Previous day">‹</button><strong>${isToday ? 'Today, ' : WDAYS_LONG[d0.getDay()] + ', '}${d0.getDate()} ${MONTH_NAMES[d0.getMonth()]}</strong><button data-a="att-day" data-v="1" ${isToday ? 'disabled' : ''} aria-label="Next day">›</button></div>
-      <div class="card"><h3 style="margin-top:0">${isToday ? 'Today' : 'This day'}</h3>
-      ${list.length ? `<div style="overflow-x:auto"><table class="att-table"><thead><tr><th>Name</th><th>Status</th><th>Time in</th><th>Lunch</th><th>Coffee</th><th>Time out</th><th class="num">Hours worked</th></tr></thead><tbody>
-        ${list.map((x) => `<tr><td><strong>${esc(x.name)}</strong></td><td>${attStatus(x)}</td><td>${fmtTime(x.in)}</td><td>${breakText(x, 'lunch')}</td><td>${breakText(x, 'coffee')}</td>
-          <td>${x.out ? fmtTime(x.out) : dayKey(x.in) === dayKey() ? '-' : '<span style="color:var(--bad);font-weight:700">Forgot to time out</span>'}</td>
-          <td class="num"><strong>${hrs(workedMs(x))}</strong>${x.out ? '' : ' <span class="att-live">live</span>'}</td></tr>`).join('')}
-      </tbody></table></div>` : '<p class="muted">Nobody timed in on this day.</p>'}
-      <p class="muted" style="font-size:13px;margin-bottom:0">Hours worked = time in to time out, minus lunch. Coffee breaks count as work time. Hours still open count up live.</p></div>
-      <div class="card"><h3 style="margin-top:0">${MONTH_NAMES[d0.getMonth()]} ${d0.getFullYear()} total</h3>
-        <table><thead><tr><th>Name</th><th class="num">Days</th><th class="num">Hours worked</th></tr></thead><tbody>
-        ${mrows.map((r) => `<tr><td><strong>${esc(r.n)}</strong>${r.open ? ` <span style="color:var(--bad);font-size:13px">${r.open} day(s) not timed out</span>` : ''}</td><td class="num">${r.days}</td><td class="num"><strong>${hrs(r.ms)}</strong></td></tr>`).join('')}
-        </tbody></table></div>
+      <div class="att-cards">${names.map(card).join('') || '<p class="muted">No staff yet. Add names in Settings.</p>'}</div>
+      <p class="muted" style="font-size:13px">Pay = ${money(c.rate)} a day, minus ${money(c.pen)} for each minute late after ${fmtHM(c.start)} or timed out before ${fmtHM(c.end)}, plus ${money(c.ot)} an hour for time after ${fmtHM(c.end)}. Counted by the minute. Change these in Settings.</p>
     </div>`;
   }
+  const fmtHM = (hm) => { const [h, m] = String(hm).split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 
   /* ----- Sale (register) ----- */
 
@@ -1305,6 +1359,16 @@
           <label class="f">Dining options (comma separated)<input data-set="diningOptions" value="${esc(s.diningOptions.join(', '))}"></label>
         </div>
       </div>
+      <div class="card"><h3 style="margin-top:0">Attendance pay rules</h3>
+        <p class="muted" style="margin-top:0">Used for the pay shown on the Attendance tab. Everything is counted by the minute.</p>
+        <div class="grid2">
+          <label class="f">Daily rate (₱)<input data-set="payDaily" type="number" inputmode="decimal" value="${payCfg().rate}"></label>
+          <label class="f">Overtime per hour (₱)<input data-set="payOtHour" type="number" inputmode="decimal" value="${payCfg().ot}"></label>
+          <label class="f">Shift starts<input data-set="shiftStart" type="time" value="${payCfg().start}"></label>
+          <label class="f">Shift ends<input data-set="shiftEnd" type="time" value="${payCfg().end}"></label>
+          <label class="f">Late / early out penalty per minute (₱)<input data-set="payLateMin" type="number" inputmode="decimal" value="${payCfg().pen}"></label>
+        </div>
+        <p class="muted" style="font-size:13px;margin-bottom:0">Late = minutes after the shift starts. Early out = minutes timed out before the shift ends. Overtime = time after the shift ends.</p></div>
       <div class="card"><h3 style="margin-top:0">Attendance staff</h3>
         <p class="muted" style="margin-top:0">People who tap their name on the login screen to time in and out. Their records are on the Attendance tab.</p>
         <table><tbody>${crew().map((x) => `<tr><td><strong>${esc(x.name)}</strong></td><td class="right"><button class="btn small ghost" data-a="crew-del" data-v="${x.id}">Remove</button></td></tr>`).join('')}</tbody></table>
@@ -1718,9 +1782,10 @@
       clearTimeout(A._attT); A._attT = setTimeout(() => { if (UI.loginRole === 'attendance' && UI.att && UI.att.step === 'done') { UI.loginRole = null; UI.att = null; render(); } }, 3500);
     },
     'att-day'(v) { const d = new Date((UI.attDay || dayKey()) + 'T00:00'); d.setDate(d.getDate() + Number(v)); UI.attDay = dayKey(d); render(); },
+    'att-open'(v) { UI.attOpen = UI.attOpen === v ? null : v; UI._keepScroll = true; render(); },
     'att-csv'() {
-      const rows = [['Name', 'Date', 'Time in', 'Lunch', 'Coffee breaks', 'Time out', 'Hours worked']];
-      D.attendance.slice().sort((a, b) => a.in - b.in).forEach((x) => rows.push([x.name, dayKey(x.in), fmtTime(x.in), breakText(x, 'lunch').replace(/<[^>]+>/g, ' '), breakText(x, 'coffee').replace(/<[^>]+>/g, ' '), x.out ? fmtTime(x.out) : '', (workedMs(x) / 3600e3).toFixed(2)]));
+      const rows = [['Name', 'Date', 'Pay period', 'Time in', 'Lunch', 'Coffee breaks', 'Time out', 'Hours worked', 'Late (min)', 'Early out (min)', 'Overtime (min)', 'Penalty', 'Overtime pay', 'Pay']];
+      D.attendance.slice().sort((a, b) => a.in - b.in).forEach((x) => { const q = payDay(x); rows.push([x.name, dayKey(x.in), payPeriod(x.in).label, fmtTime(x.in), breakText(x, 'lunch').replace(/<[^>]+>/g, ' '), breakText(x, 'coffee').replace(/<[^>]+>/g, ' '), x.out ? fmtTime(x.out) : '', (workedMs(x) / 3600e3).toFixed(2), q.late, q.early, q.ot, q.penalty.toFixed(2), q.otPay.toFixed(2), q.pay.toFixed(2)]); });
       download(`nomnomgo-attendance-${dayKey()}.csv`, rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv');
     },
     'crew-add'() {
