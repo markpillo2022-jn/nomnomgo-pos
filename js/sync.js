@@ -6,6 +6,8 @@
   const CFG_KEY = 'nomnomgo-sync';
   const COLLECTIONS = ['orders', 'kitchen', 'shifts', 'audit', 'attendance'];
   const CLEARABLE = ['orders', 'kitchen', 'shifts', 'audit']; // Clear history never touches attendance
+  // Mark (2 Dec 2026): attendance before 3 Dec 2026 (Manila) was testing. It is wiped on every device and in the cloud.
+  const ATT_BEFORE = Date.parse('2026-12-03T00:00:00+08:00');
   const META = {
     settings: (D) => D.settings,
     staff: (D) => ({ list: D.staff, pinReset: D.pinReset || 0 }),
@@ -80,6 +82,7 @@
   }
   function applyRecord(coll, data) {
     const id = data.id || data._id;
+    if (coll === 'attendance' && (bornAt(data) || data.in || 0) < ATT_BEFORE) return false;
     if (CLEARABLE.includes(coll) && bornAt(data) && bornAt(data) <= resetAt()) return false;
     if (CLEARABLE.includes(coll) && bornAt(data) && inCleared(coll, data)) return false;
     const list = D[coll];
@@ -154,6 +157,11 @@
         for (const r of D[coll]) { const id = idOf(coll, r); if (id && r._ts && sent[coll + '/' + id] === undefined) sent[coll + '/' + id] = keyOf(r); }
       }
       for (const name of Object.keys(META)) if (D.syncMeta && D.syncMeta[name] && !sent['meta/' + name]) sent['meta/' + name] = keyOf(clean(META[name](D)));
+      try { // remove the test attendance from the cloud (only finds anything the first time)
+        const old = await base.collection('attendance').where('createdAt', '<', ATT_BEFORE).get();
+        const dels = []; old.forEach((d) => { dels.push(base.collection('attendance').doc(d.id).delete()); delete sent['attendance/' + d.id]; });
+        await Promise.all(dels);
+      } catch (e) { /* try again next start */ }
       cb({ changed: true });
       setState('on', 'Connected');
       push(); // anything only this device has
@@ -231,5 +239,5 @@ service cloud.firestore {
   }
 }`;
 
-  root.Sync = { start, stop, push, resetAll, clearRange, applyClears: (data, list) => { D = D || data; return applyClears(list); }, config, setConfig, parseConfig, rules, state: () => state, SHOP_FIREBASE };
+  root.Sync = { ATT_BEFORE, start, stop, push, resetAll, clearRange, applyClears: (data, list) => { D = D || data; return applyClears(list); }, config, setConfig, parseConfig, rules, state: () => state, SHOP_FIREBASE };
 })(typeof self !== 'undefined' ? self : this);

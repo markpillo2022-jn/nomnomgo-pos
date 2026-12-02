@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 58';
+  const APP_VERSION = '2 Dec 2026 · 59';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -25,6 +25,13 @@
     return true;
   }
   if (removeVat()) Store.save(D);
+  // Mark (2 Dec 2026): everything timed in before 3 Dec 2026 was testing, so it is wiped (also synced in js/sync.js).
+  function dropTestAttendance() {
+    const cut = Sync.ATT_BEFORE || Date.parse('2026-12-03T00:00:00+08:00'), n = (D.attendance || []).length;
+    D.attendance = (D.attendance || []).filter((r) => (r.createdAt || r.in || 0) >= cut);
+    return D.attendance.length !== n;
+  }
+  if (dropTestAttendance()) Store.save(D);
   // Attendance staff (Mark, 2 Dec 2026). Fixed ids so every device starts with the same three people.
   if (!Array.isArray(D.settings.crew)) { D.settings.crew = [{ id: 'p_joy', name: 'Joy', pin: '' }, { id: 'p_winnie', name: 'Winnie', pin: '' }, { id: 'p_jane', name: 'Jane', pin: '' }]; Store.save(D); }
   if (!Array.isArray(D.attendance)) D.attendance = [];
@@ -2430,7 +2437,7 @@
   // Keep screens in sync if the POS is open in two tabs on the same device (e.g. kitchen view in a second window).
   function onSync(ev) {
     // A menu from a device that has not got the new layout yet: apply it and share it back.
-    if (ev && ev.changed) { if (Store.applyMenuLayout(D) | resetOwnerPin() | removeVat()) persist(); else Store.save(D); }
+    if (ev && ev.changed) { if (Store.applyMenuLayout(D) | resetOwnerPin() | removeVat()) persist(); else if (dropTestAttendance()) Store.save(D); else Store.save(D); }
     if (UI.user) { const me = D.staff.find((p) => p.id === UI.user.id); if (me) UI.user = me; } // staff list may have been replaced by the sync
     const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
     if (!UI.user || UI.modal || typing) return;

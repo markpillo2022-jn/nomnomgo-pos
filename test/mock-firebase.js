@@ -10,9 +10,9 @@
     metadata: { hasPendingWrites: false },
   });
   class Query {
-    constructor(path, min) { this.path = path; this.min = min; }
-    where(f, op, v) { return new Query(this.path, v); }
-    async get() { return snap((await window.__fsGet(this.path)).filter((d) => this.min == null || (d.data._ts || 0) >= this.min)); }
+    constructor(path, min, lt) { this.path = path; this.min = min; this.lt = lt; }
+    where(f, op, v) { return op === '<' ? new Query(this.path, this.min, { f, v }) : new Query(this.path, v, this.lt); }
+    async get() { return snap((await window.__fsGet(this.path)).filter((d) => (this.min == null || (d.data._ts || 0) >= this.min) && (!this.lt || (d.data[this.lt.f] || 0) < this.lt.v))); }
     onSnapshot(cb) {
       const l = { path: this.path, min: this.min, cb };
       listeners.push(l);
