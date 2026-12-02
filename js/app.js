@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 48';
+  const APP_VERSION = '2 Dec 2026 · 49';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -19,8 +19,9 @@
   if (resetOwnerPin()) Store.save(D);
   // VAT removed from the POS (Mark, 2 Dec 2026): tax rate 0 once on every device. It can be turned back on in Settings > Tax.
   function removeVat() {
-    if ((D.settings.vatOff || 0) >= 1) return false;
-    D.settings.gstRate = 0; D.settings.vatOff = 1;
+    // 2: no service charge either (Mark: charge exactly the register price, nothing added).
+    if ((D.settings.vatOff || 0) >= 2) return false;
+    D.settings.gstRate = 0; D.settings.serviceRate = 0; D.settings.vatOff = 2;
     return true;
   }
   if (removeVat()) Store.save(D);
@@ -1159,8 +1160,6 @@
         </div>
         <div class="card"><h3 style="margin-top:0">Money &amp; charges</h3>
           ${fld('currency', 'Currency symbol')}
-          ${fld('serviceRate', 'Service charge % (0 for none)', 'number', 'step="0.1" inputmode="decimal"')}
-          ${chk('serviceOnTakeaway', 'Also charge service on takeaway / delivery')}
           ${fld('maxCashierDiscount', 'Max discount % a cashier can give', 'number', 'inputmode="numeric"')}
         </div>
         <div class="card"><h3 style="margin-top:0">Payment types</h3>
