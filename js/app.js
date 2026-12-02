@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 56';
+  const APP_VERSION = '2 Dec 2026 · 57';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -346,10 +346,11 @@
       const btns = [
         ['in', 'TIME IN', 'g', !r, r ? `done ${fmtTime(r.in)}` : 'start of day'],
         ['out', 'TIME OUT', 'r', r && !br, 'end of day'],
-        ['lunch-out', 'LUNCH OUT', 'o', r && !br && !lunchTaken, lunchTaken ? `done ${lastOf('lunch', 'out')}` : 'start lunch'],
-        ['lunch-in', 'LUNCH IN', 'g', br && br.kind === 'lunch', br && br.kind === 'lunch' ? `since ${fmtTime(br.out)}` : 'back from lunch'],
-        ['coffee-out', 'COFFEE OUT', 'br', r && !br, 'start break'],
-        ['coffee-in', 'COFFEE IN', 'g', br && br.kind === 'coffee', br && br.kind === 'coffee' ? `since ${fmtTime(br.out)}` : 'back from break'],
+        // Mark's wording: "LUNCH IN" = going on lunch, "LUNCH OUT" = back from lunch (same for coffee).
+        ['lunch-out', 'LUNCH IN', 'o', r && !br && !lunchTaken, lunchTaken ? `done ${lastOf('lunch', 'out')}` : 'start lunch'],
+        ['lunch-in', 'LUNCH OUT', 'g', br && br.kind === 'lunch', br && br.kind === 'lunch' ? `since ${fmtTime(br.out)}` : 'back from lunch'],
+        ['coffee-out', 'COFFEE IN', 'br', r && !br, 'start break'],
+        ['coffee-in', 'COFFEE OUT', 'g', br && br.kind === 'coffee', br && br.kind === 'coffee' ? `since ${fmtTime(br.out)}` : 'back from break'],
       ];
       const status = !r ? '<div class="att-status idle">Not timed in yet</div>'
         : br ? `<div class="att-status brk">${br.kind === 'lunch' ? 'On lunch' : 'On coffee break'} since ${fmtTime(br.out)}</div>`
