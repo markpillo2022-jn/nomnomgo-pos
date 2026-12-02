@@ -525,3 +525,18 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
 .clear-opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .clear-sum { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: #fff4e6; border: 1px solid #ffd8a8; line-height: 1.5; }
 @media (max-width: 600px) { .clear-opts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* v·54 Attendance: time in / time out from the login screen */
+.role-pick .att-btn { background: #e7f5ff; color: #1864ab; flex-wrap: wrap; }
+.role-pick .att-btn small { width: 100%; margin-left: 42px; margin-top: -10px; font-size: 13px; font-weight: 600; opacity: .8; }
+.att-box { text-align: center; }
+.att-clock { font-size: 44px; font-weight: 800; line-height: 1.1; margin-top: 10px; }
+.att-hi { font-size: 24px; font-weight: 800; margin-top: 6px; }
+.att-names { display: grid; gap: 10px; }
+.att-names button { min-height: 64px; border-radius: 14px; background: #f0ebe7; font-size: 22px; font-weight: 800; border: 0; cursor: pointer; }
+.att-go { display: block; width: 100%; margin-top: 22px; min-height: 96px; border: 0; border-radius: 18px; color: #fff; font-size: 30px; font-weight: 800; cursor: pointer; }
+.att-go.in { background: #2f9e44; } .att-go.out { background: #e03131; }
+.att-done { padding: 26px 0 10px; font-size: 18px; }
+.att-done .big { font-size: 64px; font-weight: 800; line-height: 1; }
+.att-done.in .big { color: #2f9e44; } .att-done.out .big { color: #e03131; }
+.att-done .who { font-size: 26px; font-weight: 800; margin: 6px 0; }

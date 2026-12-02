@@ -52,6 +52,7 @@
       kitchen: [],
       shifts: [],
       audit: [],
+      attendance: [],
       seq: { date: '', n: 0 },
     };
   }
@@ -63,7 +64,7 @@
         const d = JSON.parse(raw);
         const base = defaultData();
         d.settings = Object.assign(base.settings, d.settings || {});
-        for (const k of ['staff', 'categories', 'groups', 'items', 'orders', 'kitchen', 'shifts', 'audit']) if (!Array.isArray(d[k])) d[k] = base[k];
+        for (const k of ['staff', 'categories', 'groups', 'items', 'orders', 'kitchen', 'shifts', 'audit', 'attendance']) if (!Array.isArray(d[k])) d[k] = base[k];
         if (!d.seq) d.seq = base.seq;
         if (!d.version || d.version < 2) {
           // v1 shipped a made-up Singapore sample menu. Swap in the real menu and Philippine settings,

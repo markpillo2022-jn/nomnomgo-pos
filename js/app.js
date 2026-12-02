@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 53';
+  const APP_VERSION = '2 Dec 2026 · 54';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -25,6 +25,9 @@
     return true;
   }
   if (removeVat()) Store.save(D);
+  // Attendance staff (Mark, 2 Dec 2026). Fixed ids so every device starts with the same three people.
+  if (!Array.isArray(D.settings.crew)) { D.settings.crew = [{ id: 'p_joy', name: 'Joy', pin: '' }, { id: 'p_winnie', name: 'Winnie', pin: '' }, { id: 'p_jane', name: 'Jane', pin: '' }]; Store.save(D); }
+  if (!Array.isArray(D.attendance)) D.attendance = [];
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
   const $ = (s, r = document) => r.querySelector(s);
@@ -302,11 +305,13 @@
         <div class="role-pick">
           <button data-a="login-role" data-v="cashier"><span class="ic">🧾</span>Cashier</button>
           <button data-a="login-role" data-v="kitchen"><span class="ic">🍳</span>Kitchen</button>
+          <button data-a="login-role" data-v="attendance" class="att-btn"><span class="ic">🕘</span>Attendance<small>Time in / Time out</small></button>
           <button data-a="login-role" data-v="manager"><span class="ic">🔑</span>Owner / Manager</button>
         </div>
         <div class="muted" style="font-size:12px;margin-top:14px">Version ${APP_VERSION}</div>
       </div></div>`;
     }
+    if (UI.loginRole === 'attendance') return attendanceView();
     const dots = [0, 1, 2, 3].map((i) => `<i class="${i < UI.pin.length ? 'on' : ''}"></i>`).join('');
     const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
     return `<div class="login"><div class="login-box">
@@ -318,6 +323,56 @@
       <div class="pad">${keys.map((k) => `<button data-a="pin" data-v="${k}">${k}</button>`).join('')}</div>
       <div class="muted" style="font-size:12px;margin-top:14px">Version ${APP_VERSION}</div>
     </div></div>`;
+  }
+
+  /* ----- Attendance (time in / time out). Staff see only their own button; records are for the owner. ----- */
+
+  const crew = () => D.settings.crew || [];
+  // The person's open record (timed in, not out yet) from the last 18 hours, if any.
+  const openAtt = (pid) => D.attendance.filter((a) => a.person === pid && !a.out && Date.now() - a.in < 18 * 3600e3).sort((a, b) => b.in - a.in)[0];
+  function attendanceView() {
+    const m = UI.att || { step: 'pick' };
+    const p = crew().find((x) => x.id === m.person);
+    const now = new Date();
+    const clockNow = `<div class="att-clock">${fmtTime(now)}</div><div class="muted">${WDAYS_LONG[now.getDay()]}, ${now.getDate()} ${MONTH_NAMES[now.getMonth()]}</div>`;
+    const back = `<button class="btn small ghost login-back" data-a="att-back">‹ Back</button>`;
+    let body;
+    if (m.step === 'done') {
+      body = `<div class="att-done ${m.kind}"><div class="big">✓</div><div class="who">${esc(m.name)}</div><div>${m.kind === 'in' ? 'Timed in' : 'Timed out'} at <strong>${fmtTime(m.at)}</strong></div></div>`;
+    } else if (m.step === 'action' && p) {
+      const open = openAtt(p.id);
+      body = `${back}<div class="att-hi">Hi ${esc(p.name)}!</div>${clockNow}
+        ${open ? `<button class="att-go out" data-a="att-punch" data-v="out">TIME OUT</button>` : `<button class="att-go in" data-a="att-punch" data-v="in">TIME IN</button>`}`;
+    } else if (m.step === 'pin' && p) {
+      const dots = [0, 1, 2, 3].map((i) => `<i class="${i < (m.pin || '').length ? 'on' : ''}"></i>`).join('');
+      const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
+      const making = !p.pin;
+      body = `${back}<div class="att-hi">${esc(p.name)}</div>
+        <div class="muted">${making ? (m.first ? 'Type the same PIN again' : 'First time: make your own 4-digit PIN. Keep it secret.') : 'Enter your 4-digit PIN'}</div>
+        <div class="dots" id="dots">${dots}</div>
+        <div class="pad">${keys.map((k) => `<button data-a="att-pin" data-v="${k}">${k}</button>`).join('')}</div>`;
+    } else {
+      body = `<button class="btn small ghost login-back" data-a="login-role" data-v="">‹ Back</button>
+        <div style="font-weight:800;font-size:20px;margin-top:4px">Attendance</div>${clockNow}
+        <div class="muted" style="margin:10px 0 8px">Tap your name</div>
+        <div class="att-names">${crew().map((x) => `<button data-a="att-person" data-v="${x.id}">${esc(x.name)}</button>`).join('') || '<div class="muted">No staff yet. The owner adds names in Settings.</div>'}</div>`;
+    }
+    return `<div class="login"><div class="login-box att-box"><h1>NomNom<span>Go</span></h1>${body}</div></div>`;
+  }
+  const WDAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const hrs = (ms) => { const m = Math.round(ms / 60000); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
+  // Owner only: attendance for the report period, with total hours per person.
+  function attendanceCard() {
+    const [a, b] = rangeBounds();
+    const list = D.attendance.filter((x) => x.in >= a && x.in < b).sort((x, y) => x.in - y.in);
+    const tot = {};
+    list.forEach((x) => { if (x.out) tot[x.name] = (tot[x.name] || 0) + (x.out - x.in); });
+    return `<div class="card"><h3 style="margin-top:0">Attendance</h3>
+      ${list.length ? `<div class="grid-cards" style="margin-bottom:12px">${Object.entries(tot).map(([n, ms]) => `<div class="stat"><div class="k">${esc(n)}</div><div class="v">${hrs(ms)}</div></div>`).join('')}</div>
+      <div style="overflow-x:auto"><table><thead><tr><th>Name</th><th>Date</th><th>Time in</th><th>Time out</th><th class="num">Hours</th></tr></thead><tbody>
+      ${list.slice().reverse().map((x) => `<tr><td><strong>${esc(x.name)}</strong></td><td>${fmtDateTime(x.in).slice(0, 10)}</td><td>${fmtTime(x.in)}</td><td>${x.out ? fmtTime(x.out) : '<span style="color:var(--bad);font-weight:700">Not timed out</span>'}</td><td class="num">${x.out ? hrs(x.out - x.in) : '-'}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="muted">No time in / time out in this period.</p>'}</div>`;
   }
 
   /* ----- Sale (register) ----- */
@@ -1019,6 +1074,7 @@
         ${barTable('By employee', d.byStaff)}
       </div>
       ${barTable('All items sold', d.byItem, { qty: true, limit: 30 })}
+      ${attendanceCard()}
       ${serviceCard()}
       ${shiftCountsCard()}
       ${activityCard()}
@@ -1213,6 +1269,10 @@
           <label class="f">Dining options (comma separated)<input data-set="diningOptions" value="${esc(s.diningOptions.join(', '))}"></label>
         </div>
       </div>
+      <div class="card"><h3 style="margin-top:0">Attendance staff</h3>
+        <p class="muted" style="margin-top:0">People who time in and out from the login screen. Each one makes their own PIN the first time.</p>
+        <table><tbody>${crew().map((x) => `<tr><td><strong>${esc(x.name)}</strong></td><td class="muted">${x.pin ? 'PIN set' : 'No PIN yet'}</td><td class="right">${x.pin ? `<button class="btn small ghost" data-a="crew-reset" data-v="${x.id}">Reset PIN</button>` : ''} <button class="btn small ghost" data-a="crew-del" data-v="${x.id}">Remove</button></td></tr>`).join('')}</tbody></table>
+        <div class="row" style="margin-top:10px"><input id="crew-name" placeholder="Name" style="padding:10px;border-radius:10px;border:1px solid var(--line)"><button class="btn" data-a="crew-add">+ Add</button></div></div>
       <div class="card"><div class="row"><h3 class="grow" style="margin:0">Staff</h3><button class="btn small primary" data-a="edit-staff" data-v="">+ Add staff</button></div>
         <table><thead><tr><th>Name</th><th>Role</th><th>PIN</th></tr></thead><tbody>
         ${D.staff.map((p) => `<tr data-a="edit-staff" data-v="${p.id}"><td>${esc(p.name)}</td><td>${p.role === 'manager' ? 'Manager (full access)' : p.role === 'kitchen' ? 'Kitchen' : 'Cashier'}</td><td>••••</td></tr>`).join('')}
@@ -1605,7 +1665,45 @@
       }
       render();
     },
+    'att-back'() { UI.att = { step: 'pick' }; render(); },
+    'att-person'(v) { UI.att = { step: 'pin', person: v, pin: '' }; render(); },
+    'att-pin'(v) {
+      const m = UI.att, p = crew().find((x) => x.id === m.person);
+      if (!p) return A['att-back']();
+      if (v === 'C') m.pin = ''; else if (v === '⌫') m.pin = m.pin.slice(0, -1); else if (m.pin.length < 4) m.pin += v;
+      if (m.pin.length === 4) {
+        if (!p.pin) { // making a PIN: type it twice
+          if (!m.first) { m.first = m.pin; m.pin = ''; return render(); }
+          if (m.first !== m.pin) { m.first = ''; m.pin = ''; render(); toast('The two PINs were different. Try again.'); return; }
+          p.pin = m.pin; persist();
+        } else if (m.pin !== p.pin) { m.pin = ''; render(); const d = $('#dots'); if (d) d.classList.add('shake'); return; }
+        m.step = 'action'; m.pin = '';
+      }
+      render();
+    },
+    'att-punch'(v) {
+      const m = UI.att, p = crew().find((x) => x.id === m.person);
+      if (!p) return A['att-back']();
+      const now = Date.now(), open = openAtt(p.id);
+      if (v === 'out' && open) open.out = now;
+      else if (v === 'in' && !open) D.attendance.push({ id: uid('att_'), person: p.id, name: p.name, in: now, out: null, createdAt: now });
+      persist();
+      UI.att = { step: 'done', kind: v, name: p.name, at: now }; render();
+      clearTimeout(A._attT); A._attT = setTimeout(() => { if (UI.loginRole === 'attendance' && UI.att && UI.att.step === 'done') { UI.loginRole = null; UI.att = null; render(); } }, 4000);
+    },
+    'crew-add'() {
+      const n = ($('#crew-name').value || '').trim();
+      if (!n) return toast('Type a name.');
+      D.settings.crew = crew().concat([{ id: uid('p_'), name: n, pin: '' }]); persist(); render();
+    },
+    'crew-del'(v) {
+      const p = crew().find((x) => x.id === v); if (!p) return;
+      if (!confirmed('crew-del', `Remove ${p.name} from attendance? Their past time in / out stays in Reports.`, () => A['crew-del'](v))) return;
+      D.settings.crew = crew().filter((x) => x.id !== v); persist(); render();
+    },
+    'crew-reset'(v) { const p = crew().find((x) => x.id === v); if (p) { p.pin = ''; D.settings.crew = crew().slice(); persist(); render(); toast(`${p.name} will make a new PIN next time.`); } },
     'login-role'(v) {
+      if (v === 'attendance') { UI.loginRole = 'attendance'; UI.att = { step: 'pick' }; return render(); }
       UI.loginRole = v || null; UI.pin = '';
       // The kitchen screen shows no money, so the kitchen phone logs in without a PIN (Mark's choice).
       const cook = v === 'kitchen' && D.staff.find((p) => p.role === 'kitchen');
