@@ -254,13 +254,13 @@ const path = require('path');
   await click('[data-a=nav][data-v=tickets]');
   if (await page.$('.card-tile.unpaid[data-v="5"]')) throw new Error('order should be voided');
   await click('[data-a=nav][data-v=register]');
-  // Blind close: counted ₱100 short of expected ₱102.50, cashier only sees sales
+  // Blind close: counted ₱100 (₱2.50 short); the cashier sees no sales and no short/over
   await click('[data-a=nav][data-v=shift]');
   await page.fill('#count-cash', '100');
   await click('[data-a=close-shift]');
   await page.waitForSelector('.modal:has-text("Shift closed")');
   const cm = await page.textContent('.modal');
-  if (!cm.includes('₱2.50') || cm.includes('Short') || cm.includes('Expected')) throw new Error('cashier close view: ' + cm);
+  if (!cm.includes('Sent to manager') || cm.includes('₱2.50') || cm.includes('Short') || cm.includes('Expected') || /sales/i.test(cm)) throw new Error('cashier close view: ' + cm);
   await shot('11-cashier-close');
   await click('.modal [data-a=shift-done]');
   await page.waitForSelector('[data-a=login-role]'); // logged out after closing

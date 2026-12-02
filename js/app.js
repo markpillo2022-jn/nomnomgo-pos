@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 52';
+  const APP_VERSION = '2 Dec 2026 · 53';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -811,10 +811,8 @@
       return `<div class="page center-page"><div class="card start-card">
         <h2 style="margin-top:0">End shift</h2>
         <p>Count <strong>all</strong> the cash in the drawer, including the petty cash, and enter the total.</p>
-        <label class="f">Cash in drawer<input id="count-cash" type="number" inputmode="decimal" step="0.01" min="0"></label>
-        <button class="btn primary big" style="width:100%" data-a="close-shift">End shift</button>
-        ${openOrders().length ? `<p class="muted">${openOrders().length} unpaid order(s) are still open. They stay open for the next shift.</p>` : ''}
-        <button class="btn ghost" style="width:100%;margin-top:8px" data-a="nav" data-v="register">Back to Register</button></div></div>`;
+        <label class="f">Cash you counted<input id="count-cash" type="number" inputmode="decimal" step="0.01" min="0"></label>
+        <button class="btn primary big" style="width:100%" data-a="close-shift">Close shift &amp; send to manager</button></div></div>`;
     }
     if (!sh) {
       return `<div class="page"><h2>Shift</h2>
@@ -1468,13 +1466,18 @@
   function shiftClosedModal(m) {
     const sh = D.shifts.find((x) => x.id === m.shiftId);
     if (!sh) return '';
+    // Blind close (Mark): the cashier never sees sales, expected cash or over/short. Only the manager does.
+    if (!isMgr()) return modalShell('Shift closed', `<div style="text-align:center;padding:10px 0">
+        <div style="font-size:44px">✓</div>
+        <div style="font-size:20px;font-weight:800">Sent to manager</div>
+        <p class="muted">Your cash count of <strong>${money(sh.countedCash)}</strong> was sent. The manager will check it.</p></div>`, '<button class="btn primary" data-a="shift-done">OK, log out</button>');
     const diff = sh.countedCash - sh.expectedCash;
     return modalShell('Shift closed', `<div class="grid-cards">
         <div class="stat"><div class="k">Total sales this shift</div><div class="v">${money(sh.sales)}</div></div>
-        <div class="stat"><div class="k">Cash you counted</div><div class="v">${money(sh.countedCash)}</div></div>
-        ${isMgr() ? `<div class="stat"><div class="k">Expected cash</div><div class="v">${money(sh.expectedCash)}</div></div>
-        <div class="stat"><div class="k">${Math.abs(diff) < 0.005 ? 'Cash matches' : diff > 0 ? 'Over' : 'Short'}</div><div class="v">${money(Math.abs(diff))}</div></div>` : ''}
-      </div>${isMgr() ? '' : '<p class="muted">The manager will check the count against the sales. Tap OK to log out.</p>'}`, '<button class="btn primary" data-a="shift-done">OK</button>');
+        <div class="stat"><div class="k">Cash counted</div><div class="v">${money(sh.countedCash)}</div></div>
+        <div class="stat"><div class="k">Expected cash</div><div class="v">${money(sh.expectedCash)}</div></div>
+        <div class="stat"><div class="k">${Math.abs(diff) < 0.005 ? 'Cash matches' : diff > 0 ? 'Over' : 'Short'}</div><div class="v">${money(Math.abs(diff))}</div></div>
+      </div>`, '<button class="btn primary" data-a="shift-done">OK</button>');
   }
 
   function mgrPinModal(m) {
