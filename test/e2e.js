@@ -68,7 +68,7 @@ const path = require('path');
   await shot('05-receipt');
   await click('[data-a=close-modal]');
 
-  // Senior citizen discount on a ₱129 Buffalo: 129/1.12 = 115.18, less 20% = 92.14
+  // Senior citizen discount on a ₱129 Buffalo, no VAT: 129 less 20% = 103.20
   await click('[data-a=cat][data-v=c_chicken]');
   await item('Buffalo');
   await click('[data-a=ticket-more]');
@@ -76,7 +76,7 @@ const path = require('path');
   await page.fill('#tm-sc-id', 'SC-12345');
   await click('[data-a=tm-save]');
   const scTotal = await page.textContent('.grand span:last-child');
-  if (scTotal !== '₱92.14') throw new Error('senior total ' + scTotal);
+  if (scTotal !== '₱103.20') throw new Error('senior total ' + scTotal);
   await shot('05b-senior');
   // Dine in gets the next card in order (3), then pay exact cash
   await click('[data-a=charge]');
@@ -145,14 +145,14 @@ const path = require('path');
   await click('[data-a=nav][data-v=reports]');
   const net = await page.textContent('.rep-big > div:nth-child(2) .v');
   if (!(await page.$('.sc-bar'))) throw new Error('no sales chart');
-  if (net !== '₱748.14') throw new Error('net sales ' + net);
+  if (net !== '₱759.20') throw new Error('net sales ' + net);
   await shot('08-reports');
 
   // Close shift: expected 150 + 159 cash
   await click('[data-a=nav][data-v=shift]');
   const expected = await page.textContent('.stat:nth-child(2) .v');
-  if (expected !== '₱401.14') throw new Error('expected cash ' + expected);
-  await page.fill('#count-cash', '401.14');
+  if (expected !== '₱412.20') throw new Error('expected cash ' + expected);
+  await page.fill('#count-cash', '412.20');
   await click('[data-a=close-shift]');
   await page.waitForSelector('.modal:has-text("Shift closed")');
   if (!(await page.textContent('.modal')).includes('Cash matches')) throw new Error('manager should see cash matches');

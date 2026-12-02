@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 47';
+  const APP_VERSION = '2 Dec 2026 · 48';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -17,6 +17,13 @@
     return true;
   }
   if (resetOwnerPin()) Store.save(D);
+  // VAT removed from the POS (Mark, 2 Dec 2026): tax rate 0 once on every device. It can be turned back on in Settings > Tax.
+  function removeVat() {
+    if ((D.settings.vatOff || 0) >= 1) return false;
+    D.settings.gstRate = 0; D.settings.vatOff = 1;
+    return true;
+  }
+  if (removeVat()) Store.save(D);
   const uid = Store.uid;
   const money = (n) => Calc.money(n, D.settings.currency);
   const $ = (s, r = document) => r.querySelector(s);
@@ -637,7 +644,7 @@
       <div class="c big">${esc(s.businessName)}</div>
       ${s.address ? `<div class="c">${esc(s.address)}</div>` : ''}
       ${s.phone ? `<div class="c">Tel: ${esc(s.phone)}</div>` : ''}
-      ${s.gstRegNo ? `<div class="c">${esc(s.taxIdLabel)}: ${esc(s.gstRegNo)}</div>` : ''}
+      ${s.gstRegNo && +s.gstRate ? `<div class="c">${esc(s.taxIdLabel)}: ${esc(s.gstRegNo)}</div>` : ''}
       <hr>
       <div class="c big">${esc(s.receiptTitle || 'ORDER SLIP')}</div>
       <div class="r"><span>Order ${orderNo(o)}</span><span>${esc(o.type)}</span></div>
@@ -677,7 +684,7 @@
     d.align('center').bold(true).size(2, 2).line(s.businessName).size(1, 1).bold(false);
     if (s.address) d.line(s.address);
     if (s.phone) d.line('Tel: ' + s.phone);
-    if (s.gstRegNo) d.line(`${s.taxIdLabel}: ${s.gstRegNo}`);
+    if (s.gstRegNo && +s.gstRate) d.line(`${s.taxIdLabel}: ${s.gstRegNo}`);
     d.hr().bold(true).line(s.receiptTitle || 'ORDER SLIP').bold(false);
     if (opts.reprint) d.line('*** REPRINT ***');
     if (o.table) d.size(2, 2).bold(true).line('CARD ' + cardTag(o.table, o)).size(1, 1).bold(false);
@@ -995,7 +1002,7 @@
         <div class="stat"><div class="k">Discounts</div><div class="v">${f(d.disc)}</div></div>
         <div class="stat"><div class="k">Refunds</div><div class="v">${f(d.refunded)}</div></div>
         ${d.svc ? `<div class="stat"><div class="k">Service charge</div><div class="v">${f(d.svc)}</div></div>` : ''}
-        <div class="stat"><div class="k">${esc(settings().taxLabel)}</div><div class="v">${f(d.gst)}</div></div>
+        ${d.gst || +settings().gstRate ? `<div class="stat"><div class="k">${esc(settings().taxLabel)}</div><div class="v">${f(d.gst)}</div></div>` : ''}
       </div>
       <div class="two">
         ${barTable('By payment type', d.byPay)}
@@ -1147,16 +1154,11 @@
           ${fld('businessName', 'Business name')}
           ${fld('address', 'Address')}
           ${fld('phone', 'Phone')}
-          ${fld('taxIdLabel', 'Tax ID label on receipt (e.g. VAT Reg TIN)')}
-          ${fld('gstRegNo', 'Tax ID / TIN (leave blank to hide)')}
           ${fld('receiptTitle', 'Receipt title')}
           ${fld('receiptFooter', 'Receipt footer')}
         </div>
-        <div class="card"><h3 style="margin-top:0">Tax &amp; charges</h3>
+        <div class="card"><h3 style="margin-top:0">Money &amp; charges</h3>
           ${fld('currency', 'Currency symbol')}
-          ${fld('taxLabel', 'Tax name (e.g. VAT)')}
-          ${fld('gstRate', 'Tax rate % (0 for none)', 'number', 'step="0.1" inputmode="decimal"')}
-          ${chk('gstInclusive', 'Menu prices already include tax')}
           ${fld('serviceRate', 'Service charge % (0 for none)', 'number', 'step="0.1" inputmode="decimal"')}
           ${chk('serviceOnTakeaway', 'Also charge service on takeaway / delivery')}
           ${fld('maxCashierDiscount', 'Max discount % a cashier can give', 'number', 'inputmode="numeric"')}
@@ -1305,7 +1307,7 @@
       <label class="f">Customer name / phone<input id="tm-customer" value="${esc(t.customer)}" placeholder="For takeaway or delivery"></label>
       <h4>Discount</h4>
       <div class="seg" style="max-width:420px"><button class="${d.kind === 'percent' ? 'on' : ''}" data-a="tm-kind" data-v="percent">%</button><button class="${d.kind === 'amount' ? 'on' : ''}" data-a="tm-kind" data-v="amount">${esc(settings().currency)}</button><button class="${d.kind === 'sc' ? 'on' : ''}" data-a="tm-kind" data-v="sc">Senior / PWD</button></div>
-      ${d.kind === 'sc' ? `<p class="muted">20% off and no ${esc(settings().taxLabel)} on the senior's / PWD's share of the bill.</p>
+      ${d.kind === 'sc' ? `<p class="muted">20% off${+settings().gstRate ? ` and no ${esc(settings().taxLabel)}` : ''} on the senior's / PWD's share of the bill.</p>
         <div class="two"><label class="f">Seniors / PWD at the table<input id="tm-sc-count" type="number" inputmode="numeric" value="${d.count || 1}"></label>
         <label class="f">Total people sharing the bill<input id="tm-sc-guests" type="number" inputmode="numeric" value="${d.guests || 1}"></label></div>
         <div class="two"><label class="f">SC / PWD ID no.<input id="tm-sc-id" value="${esc(d.idNo || '')}"></label><label class="f">Name<input id="tm-sc-name" value="${esc(d.name || '')}"></label></div>` : `
@@ -2167,7 +2169,7 @@
   // Keep screens in sync if the POS is open in two tabs on the same device (e.g. kitchen view in a second window).
   function onSync(ev) {
     // A menu from a device that has not got the new layout yet: apply it and share it back.
-    if (ev && ev.changed) { if (Store.applyMenuLayout(D) | resetOwnerPin()) persist(); else Store.save(D); }
+    if (ev && ev.changed) { if (Store.applyMenuLayout(D) | resetOwnerPin() | removeVat()) persist(); else Store.save(D); }
     if (UI.user) { const me = D.staff.find((p) => p.id === UI.user.id); if (me) UI.user = me; } // staff list may have been replaced by the sync
     const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
     if (!UI.user || UI.modal || typing) return;

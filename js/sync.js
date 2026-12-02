@@ -81,7 +81,7 @@
     D.syncMeta = D.syncMeta || {};
     if ((D.syncMeta[name] || 0) >= (data._ts || 0)) return false;
     const v = Object.assign({}, data); delete v._ts;
-    if (name === 'settings') D.settings = Object.assign(D.settings, v);
+    if (name === 'settings') { D.settings = Object.assign(D.settings, v); if (v.vatOff === undefined) D.settings.vatOff = 0; } // older copy: re-apply the VAT removal
     if (name === 'staff') { D.staff = v.list || D.staff; D.pinReset = v.pinReset || 0; }
     if (name === 'menu') { D.categories = v.categories || D.categories; D.groups = v.groups || D.groups; D.items = v.items || D.items; D.menuVer = v.ver || 0; }
     D.syncMeta[name] = data._ts || 0;
