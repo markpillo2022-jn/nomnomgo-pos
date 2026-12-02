@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 54';
+  const APP_VERSION = '2 Dec 2026 · 55';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -237,7 +237,7 @@
     const app = $('#app');
     if (!UI.user) { app.innerHTML = loginView(); renderModal(); return; }
     if (UI.locked) { app.innerHTML = lockView(); $('#modal-root').innerHTML = ''; return; }
-    const screens = { register: registerView, tickets: ticketsView, quick: quickView, kitchen: kitchenView, receipts: receiptsView, shift: shiftView, reports: reportsView, items: itemsView, settings: settingsView };
+    const screens = { register: registerView, tickets: ticketsView, quick: quickView, attendance: attendanceAdminView, kitchen: kitchenView, receipts: receiptsView, shift: shiftView, reports: reportsView, items: itemsView, settings: settingsView };
     if (UI.override && Date.now() > UI.override.until) UI.override = null;
     if (isKitchen()) UI.screen = 'kitchen';
     else if (!isMgr()) {
@@ -287,7 +287,7 @@
       ['shift', 'Shift'],
     ];
     if (!isMgr()) nav.push(['receipts', 'Receipts 🔒']);
-    if (isMgr()) nav.push(['receipts', 'Receipts'], ['reports', 'Reports'], ['items', 'Items'], ['settings', 'Settings']);
+    if (isMgr()) nav.push(['receipts', 'Receipts'], ['reports', 'Reports'], ['attendance', 'Attendance'], ['items', 'Items'], ['settings', 'Settings']);
     return `<div class="topbar">
       <div class="logo">NomNom<span>Go</span></div>
       ${nav.map(([s, label, b]) => `<button class="nav-btn ${UI.screen === s ? 'active' : ''}" data-a="nav" data-v="${s}">${label}${b ? `<span class="badge">${b}</span>` : ''}</button>`).join('')}
@@ -335,44 +335,81 @@
     const p = crew().find((x) => x.id === m.person);
     const now = new Date();
     const clockNow = `<div class="att-clock">${fmtTime(now)}</div><div class="muted">${WDAYS_LONG[now.getDay()]}, ${now.getDate()} ${MONTH_NAMES[now.getMonth()]}</div>`;
-    const back = `<button class="btn small ghost login-back" data-a="att-back">‹ Back</button>`;
     let body;
     if (m.step === 'done') {
-      body = `<div class="att-done ${m.kind}"><div class="big">✓</div><div class="who">${esc(m.name)}</div><div>${m.kind === 'in' ? 'Timed in' : 'Timed out'} at <strong>${fmtTime(m.at)}</strong></div></div>`;
+      body = `<div class="att-done ${m.tone}"><div class="big">✓</div><div class="who">${esc(m.name)}</div><div>${esc(m.label)} at <strong>${fmtTime(m.at)}</strong></div></div>`;
     } else if (m.step === 'action' && p) {
-      const open = openAtt(p.id);
-      body = `${back}<div class="att-hi">Hi ${esc(p.name)}!</div>${clockNow}
-        ${open ? `<button class="att-go out" data-a="att-punch" data-v="out">TIME OUT</button>` : `<button class="att-go in" data-a="att-punch" data-v="in">TIME IN</button>`}`;
-    } else if (m.step === 'pin' && p) {
-      const dots = [0, 1, 2, 3].map((i) => `<i class="${i < (m.pin || '').length ? 'on' : ''}"></i>`).join('');
-      const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
-      const making = !p.pin;
-      body = `${back}<div class="att-hi">${esc(p.name)}</div>
-        <div class="muted">${making ? (m.first ? 'Type the same PIN again' : 'First time: make your own 4-digit PIN. Keep it secret.') : 'Enter your 4-digit PIN'}</div>
-        <div class="dots" id="dots">${dots}</div>
-        <div class="pad">${keys.map((k) => `<button data-a="att-pin" data-v="${k}">${k}</button>`).join('')}</div>`;
+      // Design A (Mark): all 6 buttons always shown; the ones that don't fit right now are greyed out.
+      const r = openAtt(p.id), br = r && onBreak(r);
+      const lunchTaken = r && breaksOf(r).some((b) => b.kind === 'lunch');
+      const lastOf = (kind, f) => { const b = r && breaksOf(r).filter((x) => x.kind === kind).pop(); return b && b[f] ? fmtTime(b[f]) : ''; };
+      const btns = [
+        ['in', 'TIME IN', 'g', !r, r ? `done ${fmtTime(r.in)}` : 'start of day'],
+        ['out', 'TIME OUT', 'r', r && !br, 'end of day'],
+        ['lunch-out', 'LUNCH OUT', 'o', r && !br && !lunchTaken, lunchTaken ? `done ${lastOf('lunch', 'out')}` : 'start lunch'],
+        ['lunch-in', 'LUNCH IN', 'g', br && br.kind === 'lunch', br && br.kind === 'lunch' ? `since ${fmtTime(br.out)}` : 'back from lunch'],
+        ['coffee-out', 'COFFEE OUT', 'br', r && !br, 'start break'],
+        ['coffee-in', 'COFFEE IN', 'g', br && br.kind === 'coffee', br && br.kind === 'coffee' ? `since ${fmtTime(br.out)}` : 'back from break'],
+      ];
+      const status = !r ? '<div class="att-status idle">Not timed in yet</div>'
+        : br ? `<div class="att-status brk">${br.kind === 'lunch' ? 'On lunch' : 'On coffee break'} since ${fmtTime(br.out)}</div>`
+        : `<div class="att-status">Working since ${fmtTime(r.in)} · ${hrs(workedMs(r))}</div>`;
+      body = `<button class="btn small ghost login-back" data-a="att-back">‹ Back</button><div class="att-hi">Hi ${esc(p.name)}!</div>${clockNow}${status}
+        <div class="att-grid">${btns.map(([k, l, c, on, sub]) => `<button class="att-b ${on ? c : 'off'}" ${on ? `data-a="att-punch" data-v="${k}"` : 'disabled'}>${l}<small>${sub}</small></button>`).join('')}</div>
+        <div class="muted" style="margin-top:10px;font-size:13px">Grey buttons can't be tapped right now.</div>`;
     } else {
       body = `<button class="btn small ghost login-back" data-a="login-role" data-v="">‹ Back</button>
         <div style="font-weight:800;font-size:20px;margin-top:4px">Attendance</div>${clockNow}
         <div class="muted" style="margin:10px 0 8px">Tap your name</div>
         <div class="att-names">${crew().map((x) => `<button data-a="att-person" data-v="${x.id}">${esc(x.name)}</button>`).join('') || '<div class="muted">No staff yet. The owner adds names in Settings.</div>'}</div>`;
     }
-    return `<div class="login"><div class="login-box att-box"><h1>NomNom<span>Go</span></h1>${body}</div></div>`;
+    return `<div class="login"><div class="login-box att-box">${m.step === 'action' ? '' : '<h1>NomNom<span>Go</span></h1>'}${body}</div></div>`;
   }
   const WDAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const hrs = (ms) => { const m = Math.round(ms / 60000); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
-  // Owner only: attendance for the report period, with total hours per person.
-  function attendanceCard() {
-    const [a, b] = rangeBounds();
+  // Worked time of one record: time in to time out (or now), minus lunch. Coffee breaks count as work time.
+  const breaksOf = (x) => x.breaks || [];
+  const onBreak = (x) => breaksOf(x).find((b) => !b.in);
+  function workedMs(x, now = Date.now()) {
+    if (!x.in) return 0;
+    const end = x.out || now;
+    const lunch = breaksOf(x).filter((b) => b.kind === 'lunch').reduce((t, b) => t + Math.max(0, Math.min(b.in || end, end) - b.out), 0);
+    return Math.max(0, end - x.in - lunch);
+  }
+  const breakText = (x, kind) => breaksOf(x).filter((b) => b.kind === kind).map((b) => `${fmtTime(b.out)}–${b.in ? fmtTime(b.in) : '<span class="att-live">now</span>'}`).join('<br>') || '-';
+  function attStatus(x) {
+    if (x.out) return '<span class="pill">Timed out</span>';
+    const b = onBreak(x);
+    if (b) return `<span class="pill att-p-${b.kind}">${b.kind === 'lunch' ? 'On lunch' : 'Coffee break'}</span>`;
+    return '<span class="pill att-p-work">Working</span>';
+  }
+
+  // Owner-only Attendance tab: one day at a time (live hours), plus the month's totals per person.
+  function attendanceAdminView() {
+    const day = UI.attDay || dayKey();
+    const d0 = new Date(day + 'T00:00'), a = d0.getTime(), b = a + 864e5;
     const list = D.attendance.filter((x) => x.in >= a && x.in < b).sort((x, y) => x.in - y.in);
-    const tot = {};
-    list.forEach((x) => { if (x.out) tot[x.name] = (tot[x.name] || 0) + (x.out - x.in); });
-    return `<div class="card"><h3 style="margin-top:0">Attendance</h3>
-      ${list.length ? `<div class="grid-cards" style="margin-bottom:12px">${Object.entries(tot).map(([n, ms]) => `<div class="stat"><div class="k">${esc(n)}</div><div class="v">${hrs(ms)}</div></div>`).join('')}</div>
-      <div style="overflow-x:auto"><table><thead><tr><th>Name</th><th>Date</th><th>Time in</th><th>Time out</th><th class="num">Hours</th></tr></thead><tbody>
-      ${list.slice().reverse().map((x) => `<tr><td><strong>${esc(x.name)}</strong></td><td>${fmtDateTime(x.in).slice(0, 10)}</td><td>${fmtTime(x.in)}</td><td>${x.out ? fmtTime(x.out) : '<span style="color:var(--bad);font-weight:700">Not timed out</span>'}</td><td class="num">${x.out ? hrs(x.out - x.in) : '-'}</td></tr>`).join('')}
-      </tbody></table></div>` : '<p class="muted">No time in / time out in this period.</p>'}</div>`;
+    const isToday = day === dayKey();
+    const m0 = new Date(d0.getFullYear(), d0.getMonth(), 1).getTime(), m1 = new Date(d0.getFullYear(), d0.getMonth() + 1, 1).getTime();
+    const month = D.attendance.filter((x) => x.in >= m0 && x.in < m1);
+    const names = [...new Set(crew().map((c) => c.name).concat(month.map((x) => x.name)))];
+    const mrows = names.map((n) => { const r = month.filter((x) => x.name === n); return { n, days: new Set(r.map((x) => dayKey(x.in))).size, ms: r.reduce((t, x) => t + workedMs(x), 0), open: r.filter((x) => !x.out && dayKey(x.in) !== dayKey()).length }; });
+    return `<div class="page">
+      <div class="row wrap"><h2 class="grow" style="margin:0">Attendance</h2><button class="btn small" data-a="att-csv">Export CSV</button></div>
+      <div class="period-nav"><button data-a="att-day" data-v="-1" aria-label="Previous day">‹</button><strong>${isToday ? 'Today, ' : WDAYS_LONG[d0.getDay()] + ', '}${d0.getDate()} ${MONTH_NAMES[d0.getMonth()]}</strong><button data-a="att-day" data-v="1" ${isToday ? 'disabled' : ''} aria-label="Next day">›</button></div>
+      <div class="card"><h3 style="margin-top:0">${isToday ? 'Today' : 'This day'}</h3>
+      ${list.length ? `<div style="overflow-x:auto"><table class="att-table"><thead><tr><th>Name</th><th>Status</th><th>Time in</th><th>Lunch</th><th>Coffee</th><th>Time out</th><th class="num">Hours worked</th></tr></thead><tbody>
+        ${list.map((x) => `<tr><td><strong>${esc(x.name)}</strong></td><td>${attStatus(x)}</td><td>${fmtTime(x.in)}</td><td>${breakText(x, 'lunch')}</td><td>${breakText(x, 'coffee')}</td>
+          <td>${x.out ? fmtTime(x.out) : dayKey(x.in) === dayKey() ? '-' : '<span style="color:var(--bad);font-weight:700">Forgot to time out</span>'}</td>
+          <td class="num"><strong>${hrs(workedMs(x))}</strong>${x.out ? '' : ' <span class="att-live">live</span>'}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="muted">Nobody timed in on this day.</p>'}
+      <p class="muted" style="font-size:13px;margin-bottom:0">Hours worked = time in to time out, minus lunch. Coffee breaks count as work time. Hours still open count up live.</p></div>
+      <div class="card"><h3 style="margin-top:0">${MONTH_NAMES[d0.getMonth()]} ${d0.getFullYear()} total</h3>
+        <table><thead><tr><th>Name</th><th class="num">Days</th><th class="num">Hours worked</th></tr></thead><tbody>
+        ${mrows.map((r) => `<tr><td><strong>${esc(r.n)}</strong>${r.open ? ` <span style="color:var(--bad);font-size:13px">${r.open} day(s) not timed out</span>` : ''}</td><td class="num">${r.days}</td><td class="num"><strong>${hrs(r.ms)}</strong></td></tr>`).join('')}
+        </tbody></table></div>
+    </div>`;
   }
 
   /* ----- Sale (register) ----- */
@@ -1074,7 +1111,6 @@
         ${barTable('By employee', d.byStaff)}
       </div>
       ${barTable('All items sold', d.byItem, { qty: true, limit: 30 })}
-      ${attendanceCard()}
       ${serviceCard()}
       ${shiftCountsCard()}
       ${activityCard()}
@@ -1270,8 +1306,8 @@
         </div>
       </div>
       <div class="card"><h3 style="margin-top:0">Attendance staff</h3>
-        <p class="muted" style="margin-top:0">People who time in and out from the login screen. Each one makes their own PIN the first time.</p>
-        <table><tbody>${crew().map((x) => `<tr><td><strong>${esc(x.name)}</strong></td><td class="muted">${x.pin ? 'PIN set' : 'No PIN yet'}</td><td class="right">${x.pin ? `<button class="btn small ghost" data-a="crew-reset" data-v="${x.id}">Reset PIN</button>` : ''} <button class="btn small ghost" data-a="crew-del" data-v="${x.id}">Remove</button></td></tr>`).join('')}</tbody></table>
+        <p class="muted" style="margin-top:0">People who tap their name on the login screen to time in and out. Their records are on the Attendance tab.</p>
+        <table><tbody>${crew().map((x) => `<tr><td><strong>${esc(x.name)}</strong></td><td class="right"><button class="btn small ghost" data-a="crew-del" data-v="${x.id}">Remove</button></td></tr>`).join('')}</tbody></table>
         <div class="row" style="margin-top:10px"><input id="crew-name" placeholder="Name" style="padding:10px;border-radius:10px;border:1px solid var(--line)"><button class="btn" data-a="crew-add">+ Add</button></div></div>
       <div class="card"><div class="row"><h3 class="grow" style="margin:0">Staff</h3><button class="btn small primary" data-a="edit-staff" data-v="">+ Add staff</button></div>
         <table><thead><tr><th>Name</th><th>Role</th><th>PIN</th></tr></thead><tbody>
@@ -1666,30 +1702,26 @@
       render();
     },
     'att-back'() { UI.att = { step: 'pick' }; render(); },
-    'att-person'(v) { UI.att = { step: 'pin', person: v, pin: '' }; render(); },
-    'att-pin'(v) {
-      const m = UI.att, p = crew().find((x) => x.id === m.person);
-      if (!p) return A['att-back']();
-      if (v === 'C') m.pin = ''; else if (v === '⌫') m.pin = m.pin.slice(0, -1); else if (m.pin.length < 4) m.pin += v;
-      if (m.pin.length === 4) {
-        if (!p.pin) { // making a PIN: type it twice
-          if (!m.first) { m.first = m.pin; m.pin = ''; return render(); }
-          if (m.first !== m.pin) { m.first = ''; m.pin = ''; render(); toast('The two PINs were different. Try again.'); return; }
-          p.pin = m.pin; persist();
-        } else if (m.pin !== p.pin) { m.pin = ''; render(); const d = $('#dots'); if (d) d.classList.add('shake'); return; }
-        m.step = 'action'; m.pin = '';
-      }
-      render();
-    },
+    'att-person'(v) { UI.att = { step: 'action', person: v }; render(); },
     'att-punch'(v) {
       const m = UI.att, p = crew().find((x) => x.id === m.person);
       if (!p) return A['att-back']();
-      const now = Date.now(), open = openAtt(p.id);
-      if (v === 'out' && open) open.out = now;
-      else if (v === 'in' && !open) D.attendance.push({ id: uid('att_'), person: p.id, name: p.name, in: now, out: null, createdAt: now });
+      const now = Date.now(), r = openAtt(p.id), br = r && onBreak(r);
+      const labels = { in: ['Timed in', 'in'], out: ['Timed out', 'out'], 'lunch-out': ['Lunch started', 'brk'], 'lunch-in': ['Back from lunch', 'in'], 'coffee-out': ['Coffee break started', 'brk'], 'coffee-in': ['Back from coffee break', 'in'] };
+      if (v === 'in' && !r) D.attendance.push({ id: uid('att_'), person: p.id, name: p.name, in: now, out: null, breaks: [], createdAt: now });
+      else if (v === 'out' && r && !br) r.out = now;
+      else if ((v === 'lunch-out' || v === 'coffee-out') && r && !br) { r.breaks = breaksOf(r).concat([{ kind: v.split('-')[0], out: now, in: null }]); }
+      else if ((v === 'lunch-in' || v === 'coffee-in') && br && br.kind === v.split('-')[0]) { br.in = now; r.breaks = breaksOf(r).slice(); }
+      else { render(); return toast('That button does not fit right now.'); }
       persist();
-      UI.att = { step: 'done', kind: v, name: p.name, at: now }; render();
-      clearTimeout(A._attT); A._attT = setTimeout(() => { if (UI.loginRole === 'attendance' && UI.att && UI.att.step === 'done') { UI.loginRole = null; UI.att = null; render(); } }, 4000);
+      UI.att = { step: 'done', label: labels[v][0], tone: labels[v][1], name: p.name, at: now }; render();
+      clearTimeout(A._attT); A._attT = setTimeout(() => { if (UI.loginRole === 'attendance' && UI.att && UI.att.step === 'done') { UI.loginRole = null; UI.att = null; render(); } }, 3500);
+    },
+    'att-day'(v) { const d = new Date((UI.attDay || dayKey()) + 'T00:00'); d.setDate(d.getDate() + Number(v)); UI.attDay = dayKey(d); render(); },
+    'att-csv'() {
+      const rows = [['Name', 'Date', 'Time in', 'Lunch', 'Coffee breaks', 'Time out', 'Hours worked']];
+      D.attendance.slice().sort((a, b) => a.in - b.in).forEach((x) => rows.push([x.name, dayKey(x.in), fmtTime(x.in), breakText(x, 'lunch').replace(/<[^>]+>/g, ' '), breakText(x, 'coffee').replace(/<[^>]+>/g, ' '), x.out ? fmtTime(x.out) : '', (workedMs(x) / 3600e3).toFixed(2)]));
+      download(`nomnomgo-attendance-${dayKey()}.csv`, rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv');
     },
     'crew-add'() {
       const n = ($('#crew-name').value || '').trim();
@@ -1701,7 +1733,6 @@
       if (!confirmed('crew-del', `Remove ${p.name} from attendance? Their past time in / out stays in Reports.`, () => A['crew-del'](v))) return;
       D.settings.crew = crew().filter((x) => x.id !== v); persist(); render();
     },
-    'crew-reset'(v) { const p = crew().find((x) => x.id === v); if (p) { p.pin = ''; D.settings.crew = crew().slice(); persist(); render(); toast(`${p.name} will make a new PIN next time.`); } },
     'login-role'(v) {
       if (v === 'attendance') { UI.loginRole = 'attendance'; UI.att = { step: 'pick' }; return render(); }
       UI.loginRole = v || null; UI.pin = '';
@@ -2464,6 +2495,7 @@
     if (fresh.length) { fresh.forEach((k, i) => setTimeout(() => announceReady(k), i * 5000)); toast(fresh.map(readyName).join(', ') + ' ready to serve.'); if (UI.screen === 'tickets' && !UI.modal) { UI._keepScroll = true; render(); } }
     readySeen = ready;
   }, 2500);
+  setInterval(() => { const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName); if (UI.user && isMgr() && !UI.locked && !UI.modal && !typing && UI.screen === 'attendance') { UI._keepScroll = true; render(); } }, 30000);
   // Another tab/window on this device changed the data (e.g. kitchen and cashier side by side): reload it.
   window.addEventListener('storage', (e) => {
     if (e.key !== Store.KEY) return;

@@ -540,3 +540,17 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
 .att-done .big { font-size: 64px; font-weight: 800; line-height: 1; }
 .att-done.in .big { color: #2f9e44; } .att-done.out .big { color: #e03131; }
 .att-done .who { font-size: 26px; font-weight: 800; margin: 6px 0; }
+
+/* v·55 Attendance design A: six buttons, greyed when they don't fit; owner Attendance tab */
+.att-box { width: min(460px, 100%); }
+.att-status { margin: 12px 0 4px; padding: 8px 12px; border-radius: 12px; background: #ebfbee; color: #2b8a3e; font-weight: 700; font-size: 15px; }
+.att-status.idle { background: #f1f3f5; color: #495057; } .att-status.brk { background: #fff4e6; color: #d9480f; }
+.att-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.att-b { border: 0; border-radius: 16px; min-height: 82px; font: inherit; font-weight: 800; font-size: 19px; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer; }
+.att-b small { font-size: 12px; font-weight: 600; opacity: .9; }
+.att-b.g { background: #2f9e44; } .att-b.r { background: #e03131; } .att-b.o { background: #f08c00; } .att-b.br { background: #8d5524; }
+.att-b.off { background: #e9e4e0; color: #b5aca6; cursor: default; }
+.att-done.brk .big { color: #f08c00; }
+.att-live { color: #2b8a3e; font-size: 12px; font-weight: 700; }
+.att-p-work { background: #ebfbee; color: #2b8a3e; } .att-p-lunch { background: #fff4e6; color: #d9480f; } .att-p-coffee { background: #f3e9df; color: #8d5524; }
+.att-table td { vertical-align: top; }
