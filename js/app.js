@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 49';
+  const APP_VERSION = '2 Dec 2026 · 50';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -1160,7 +1160,6 @@
         </div>
         <div class="card"><h3 style="margin-top:0">Money &amp; charges</h3>
           ${fld('currency', 'Currency symbol')}
-          ${fld('maxCashierDiscount', 'Max discount % a cashier can give', 'number', 'inputmode="numeric"')}
         </div>
         <div class="card"><h3 style="margin-top:0">Payment types</h3>
           <label class="f">Payment types (comma separated)<input data-set="paymentMethods" value="${esc(s.paymentMethods.join(', '))}"></label>
@@ -1305,14 +1304,15 @@
     return modalShell('Ticket options', `
       <label class="f">Customer name / phone<input id="tm-customer" value="${esc(t.customer)}" placeholder="For takeaway or delivery"></label>
       <h4>Discount</h4>
-      <div class="seg" style="max-width:420px"><button class="${d.kind === 'percent' ? 'on' : ''}" data-a="tm-kind" data-v="percent">%</button><button class="${d.kind === 'amount' ? 'on' : ''}" data-a="tm-kind" data-v="amount">${esc(settings().currency)}</button><button class="${d.kind === 'sc' ? 'on' : ''}" data-a="tm-kind" data-v="sc">Senior / PWD</button></div>
+      ${isMgr() ? `<div class="seg" style="max-width:420px"><button class="${d.kind === 'percent' ? 'on' : ''}" data-a="tm-kind" data-v="percent">%</button><button class="${d.kind === 'amount' ? 'on' : ''}" data-a="tm-kind" data-v="amount">${esc(settings().currency)}</button><button class="${d.kind === 'sc' ? 'on' : ''}" data-a="tm-kind" data-v="sc">Senior / PWD</button></div>`
+        : `<div class="seg" style="max-width:420px"><button class="${d.kind !== 'sc' ? 'on' : ''}" data-a="tm-kind" data-v="none">No discount</button><button class="${d.kind === 'sc' ? 'on' : ''}" data-a="tm-kind" data-v="sc">Senior / PWD</button></div>`}
       ${d.kind === 'sc' ? `<p class="muted">20% off${+settings().gstRate ? ` and no ${esc(settings().taxLabel)}` : ''} on the senior's / PWD's share of the bill.</p>
         <div class="two"><label class="f">Seniors / PWD at the table<input id="tm-sc-count" type="number" inputmode="numeric" value="${d.count || 1}"></label>
         <label class="f">Total people sharing the bill<input id="tm-sc-guests" type="number" inputmode="numeric" value="${d.guests || 1}"></label></div>
-        <div class="two"><label class="f">SC / PWD ID no.<input id="tm-sc-id" value="${esc(d.idNo || '')}"></label><label class="f">Name<input id="tm-sc-name" value="${esc(d.name || '')}"></label></div>` : `
+        <div class="two"><label class="f">SC / PWD ID no.<input id="tm-sc-id" value="${esc(d.idNo || '')}"></label><label class="f">Name<input id="tm-sc-name" value="${esc(d.name || '')}"></label></div>` : !isMgr() ? '<p class="muted">Other discounts can only be given by the owner.</p>' : `
       <div class="row" style="margin-top:8px"><input id="tm-disc" type="number" inputmode="decimal" step="0.01" value="${d.value || ''}" style="padding:11px;border-radius:10px;border:1px solid var(--line);width:140px"></div>
       <div class="row wrap" style="margin-top:8px">${[5, 10, 15, 20].map((p) => `<button class="btn small ghost" data-a="tm-quick" data-v="${p}">${p}%</button>`).join('')}</div>
-      ${!isMgr() ? `<p class="muted">Up to ${settings().maxCashierDiscount}% off without a manager. More (or free items) needs a manager's PIN.</p>` : ''}`}
+`}
       ${t.id && !t.payments.length ? `<hr style="margin:16px 0;border:0;border-top:1px solid var(--line)"><button class="btn danger" data-a="void-ticket">Void this order (customer cancelled)</button>` : ''}`,
       `<button class="btn primary" data-a="tm-save">Apply</button>`);
   }
@@ -1649,7 +1649,7 @@
       render();
     },
     'ticket-more'() { UI.modal = { type: 'ticketMore', kind: (UI.ticket.discount || {}).kind || 'percent' }; render(); },
-    'tm-kind'(v) { UI.ticket.discount = v === 'sc' ? { kind: 'sc', count: 1, guests: 1 } : { kind: v, value: 0 }; UI.ticket.customer = $('#tm-customer').value; render(); },
+    'tm-kind'(v) { UI.ticket.discount = v === 'sc' ? { kind: 'sc', count: 1, guests: 1 } : v === 'none' ? null : { kind: v, value: 0 }; UI.ticket.customer = $('#tm-customer').value; render(); },
     'tm-quick'(v) { $('#tm-disc').value = v; UI.ticket.discount = { kind: 'percent', value: +v }; UI.ticket.customer = $('#tm-customer').value; render(); },
     'tm-save'() {
       const t = UI.ticket;
@@ -1663,7 +1663,8 @@
         if (t.id) saveTicket({ noKitchen: true });
         return render();
       }
-      const val = parseFloat($('#tm-disc').value) || 0;
+      // Cashiers can only give Senior/PWD; % and peso discounts are owner only (Mark, 2 Dec 2026).
+      const val = isMgr() ? parseFloat(($('#tm-disc') || {}).value) || 0 : 0;
       if (!isMgr() && val > 0) {
         const sub = totalsOf(Object.assign({}, t, { discount: null })).subtotal;
         const pct = kind === 'percent' ? val : (val / (sub || 1)) * 100;

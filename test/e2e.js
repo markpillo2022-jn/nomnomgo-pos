@@ -247,6 +247,7 @@ const path = require('path');
   await click('.card-tile.unpaid[data-v="5"]');
   await page.waitForSelector('.line');
   await click('[data-a=ticket-more]');
+  if (await page.$('[data-a=tm-kind][data-v=percent]') || !(await page.$('[data-a=tm-kind][data-v=sc]'))) throw new Error('cashier should only get Senior/PWD discount');
   await click('[data-a=void-ticket]');
   await click('[data-a=confirm-yes]');
   for (const d of '1234') await click(`[data-a=mpin][data-v="${d}"]`);
