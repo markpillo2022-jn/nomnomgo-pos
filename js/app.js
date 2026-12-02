@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 50';
+  const APP_VERSION = '2 Dec 2026 · 51';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -234,11 +234,11 @@
     const app = $('#app');
     if (!UI.user) { app.innerHTML = loginView(); renderModal(); return; }
     if (UI.locked) { app.innerHTML = lockView(); $('#modal-root').innerHTML = ''; return; }
-    const screens = { register: registerView, tickets: ticketsView, kitchen: kitchenView, receipts: receiptsView, shift: shiftView, reports: reportsView, items: itemsView, settings: settingsView };
+    const screens = { register: registerView, tickets: ticketsView, quick: quickView, kitchen: kitchenView, receipts: receiptsView, shift: shiftView, reports: reportsView, items: itemsView, settings: settingsView };
     if (UI.override && Date.now() > UI.override.until) UI.override = null;
     if (isKitchen()) UI.screen = 'kitchen';
     else if (!isMgr()) {
-      if (!['register', 'shift', 'tickets'].includes(UI.screen)) UI.screen = 'register';
+      if (!['register', 'shift', 'tickets', 'quick'].includes(UI.screen)) UI.screen = 'register';
       if (!openShift() && !(UI.modal && UI.modal.type === 'shiftClosed')) UI.screen = 'shift';
     }
     const view = screens[UI.screen] || registerView;
@@ -267,7 +267,8 @@
       return `<div class="topbar cashier">
         <div class="logo">NomNom<span>Go</span></div>
         ${sh ? `<button class="nav-btn ${UI.screen === 'register' ? 'active' : ''}" data-a="nav" data-v="register">Register</button>
-        <button class="nav-btn ${UI.screen === 'tickets' ? 'active' : ''}" data-a="nav" data-v="tickets">Orders</button>` : ''}
+        <button class="nav-btn ${UI.screen === 'tickets' ? 'active' : ''}" data-a="nav" data-v="tickets">Orders</button>
+        <button class="nav-btn ${UI.screen === 'quick' ? 'active' : ''}" data-a="nav" data-v="quick">Quick orders</button>` : ''}
         <div class="spacer"></div>
         <span class="who"><i class="offline-dot ${navigator.onLine ? '' : 'off'}"></i>${esc(UI.user.name)}</span>
         ${sh ? `<button class="nav-btn ${UI.screen === 'shift' ? 'active' : ''}" data-a="nav" data-v="shift">End shift</button>` : ''}
@@ -278,6 +279,7 @@
     const nav = [
       ['register', 'Register'],
       ['tickets', 'Orders', open],
+      ['quick', 'Quick orders'],
       ['kitchen', 'Kitchen', k],
       ['shift', 'Shift'],
     ];
@@ -513,26 +515,8 @@
     const mgr = isMgr();
     const today = dayKey();
     const todays = D.orders.filter((o) => dayKey(o.createdAt) === today && o.status !== 'void');
-    const quicks = todays.filter((o) => isQuick(o) && !o.table).sort((a, b) => a.createdAt - b.createdAt);
     // Which round an order's card is in: 0 = 1..30, 1 = 1B..30B, 2 = 1C..30C ...
     const roundOf = (o) => o.cardSeq ? Math.floor((o.cardSeq - 1) / n) : Math.max(0, cardOrdersOn(o.table, today).findIndex((x) => x.id === o.id));
-    const after = {}; // card slot (e.g. "3|1" = 3B) -> quick orders that came right after it
-    quicks.forEach((q) => {
-      const prev = todays.filter((o) => o.table && o.createdAt <= q.createdAt).sort((a, b) => b.createdAt - a.createdAt)[0];
-      const key = prev ? prev.table + '|' + roundOf(prev) : '0';
-      (after[key] = after[key] || []).push(q);
-    });
-    const quickTile = (o) => {
-      const unpaid = o.status === 'open';
-      return `<button class="card-tile quick-tile ${unpaid ? 'pending unpaid' : 'done quick'}" ${unpaid ? `data-a="open-order" data-v="${o.id}"` : ''}>
-        <div class="lbl">Quick order</div>
-        <div class="t"><span class="t-num" data-a="card-items" data-v="${o.id}" role="button" aria-label="Show items">${quickNo(o)}</span></div>
-        <div class="s">${unpaid ? 'Not paid' : 'Served ✓'}</div>
-        <div class="times">${o.paidAt ? `Paid ${fmtTime(o.paidAt)}` : `Ordered ${fmtTime(o.createdAt)}`}</div>
-        ${mgr ? `<div class="m">${money(totalsOf(o).total)}</div>` : ''}
-      </button>`;
-    };
-    const quickAfter = (c) => (after[c] || []).map(quickTile).join('');
     // Every card slot is its own box: 1..30, then 1B..30B, then 1C..30C (more rounds appear if used).
     const usedRounds = todays.filter((o) => o.table).reduce((m, o) => Math.max(m, roundOf(o)), 0);
     const rounds = Math.max(3, usedRounds + 1);
@@ -556,20 +540,46 @@
         ${mgr ? `<div class="m">${money(totalsOf(o).total)} · ${orderNo(o)}</div>` : ''}
       </button>`;
     };
-    const tiles = n ? quickAfter('0') + Array.from({ length: rounds }, (_, r) => `<div class="round-head">Cards 1${ROUND[r] || ''} – ${n}${ROUND[r] || ''}</div>` +
-      Array.from({ length: n }, (_, i) => { const c = String(i + 1); return slot(c, r) + quickAfter(c + '|' + r); }).join('')).join('') : '';
+    const tiles = n ? Array.from({ length: rounds }, (_, r) => `<div class="round-head">Cards 1${ROUND[r] || ''} – ${n}${ROUND[r] || ''}</div>` +
+      Array.from({ length: n }, (_, i) => { const c = String(i + 1); return slot(c, r); }).join('')).join('') : '';
     const noCard = openOrders().filter((o) => !o.table && !isQuick(o));
     const served = D.orders.filter((o) => o.servedAt && dayKey(o.servedAt) === today);
     const cnt = (re) => served.filter((o) => re.test(o.type)).length;
     return `<div class="page">
       <div class="row wrap" style="margin-bottom:10px"><h2 class="grow" style="margin:0">Orders</h2>
-        <span class="legend"><i class="pending"></i>Waiting</span><span class="legend"><i class="dine"></i>Dine in done</span><span class="legend"><i class="take"></i>Take out done</span><span class="legend"><i class="quick"></i>Quick order</span><span class="legend"><i class="deliv"></i>Delivery done</span><span class="legend"><i class="free"></i>Free</span></div>
-      <div class="muted" style="margin:-4px 0 10px;font-weight:600">Served today: ${cnt(/dine/i)} dine in · ${cnt(/take/i)} take out · ${cnt(/quick/i)} quick · ${cnt(/deliv/i)} delivery</div>
+        <span class="legend"><i class="pending"></i>Waiting</span><span class="legend"><i class="dine"></i>Dine in done</span><span class="legend"><i class="take"></i>Take out done</span><span class="legend"><i class="deliv"></i>Delivery done</span><span class="legend"><i class="free"></i>Free</span></div>
+      <div class="muted" style="margin:-4px 0 10px;font-weight:600">Served today: ${cnt(/dine/i)} dine in · ${cnt(/take/i)} take out · ${cnt(/deliv/i)} delivery · quick orders are in the Quick orders tab</div>
       <div class="card-grid">${tiles || '<div class="muted">Set the number of cards in Settings.</div>'}</div>
       ${noCard.length ? `<h3 style="margin-top:22px">Older orders without a card, not paid yet</h3><div class="card-grid">
         ${noCard.map((o) => `<button class="card-tile pending unpaid" data-a="open-order" data-v="${o.id}"><div class="lbl">${esc(o.type)}</div><div class="t"><span class="t-num" data-a="card-items" data-v="${o.id}" role="button" aria-label="Show items">${orderNo(o)}</span></div><div class="s">Not paid</div></button>`).join('')}
       </div>` : ''}
       <p class="muted" style="margin-top:16px">Orange = waiting. Tap an orange card to take payment, or tap it when the food has been handed over to mark it <strong>Served</strong>. After card 30 the next order gets 1B, then 2B ... 30B, then 1C ... 30C. Tap the underlined number to see what is in the order.</p>
+    </div>`;
+  }
+
+  /* ----- Quick orders (own tab, own numbering 001, 002 ... per day) ----- */
+
+  function quickView() {
+    const mgr = isMgr();
+    const today = dayKey();
+    const list = D.orders.filter((o) => isQuick(o) && !o.table && o.status !== 'void' && dayKey(o.createdAt) === today).sort((a, b) => a.createdAt - b.createdAt);
+    const unpaid = list.filter((o) => o.status === 'open').length;
+    const tile = (o) => {
+      const open = o.status === 'open';
+      return `<button class="card-tile quick-tile ${open ? 'pending unpaid' : 'done quick'}" ${open ? `data-a="open-order" data-v="${o.id}"` : `data-a="card-items" data-v="${o.id}"`}>
+        <div class="lbl">Quick order</div>
+        <div class="t"><span class="t-num" data-a="card-items" data-v="${o.id}" role="button" aria-label="Show items">${quickNo(o)}</span></div>
+        <div class="s">${open ? 'Not paid' : 'Paid ✓'}</div>
+        <div class="times">${o.paidAt ? `Paid ${fmtTime(o.paidAt)}` : `Ordered ${fmtTime(o.createdAt)}`}</div>
+        ${mgr ? `<div class="m">${money(totalsOf(o).total)}</div>` : ''}
+      </button>`;
+    };
+    return `<div class="page">
+      <div class="row wrap" style="margin-bottom:10px"><h2 class="grow" style="margin:0">Quick orders</h2>
+        <span class="legend"><i class="pending"></i>Not paid</span><span class="legend"><i class="quick"></i>Paid</span></div>
+      <div class="muted" style="margin:-4px 0 10px;font-weight:600">Today: ${list.length} quick order${list.length === 1 ? '' : 's'}${unpaid ? ` · ${unpaid} not paid` : ''}</div>
+      ${list.length ? `<div class="card-grid">${list.map(tile).join('')}</div>` : '<div class="kempty">No quick orders yet today. Pick <strong>Quick</strong> on the Register for walk-in orders with no card.</div>'}
+      <p class="muted" style="margin-top:16px">Quick orders have no card and no waiting time. They are numbered 001, 002 ... each day, separate from the cards on the Orders tab.</p>
     </div>`;
   }
 
@@ -1788,7 +1798,7 @@
     'view-receipt'(v) { UI.modal = { type: 'receipt', orderId: v }; render(); },
     'open-order'(v) { loadOrder(v); },
     // After payment: go to the Orders page and show that order's items (no prices).
-    'view-paid-order'(v) { UI.screen = 'tickets'; UI.cartOpen = false; UI.modal = { type: 'cardItems', orderId: v }; render(); },
+    'view-paid-order'(v) { const po = D.orders.find((o) => o.id === v); UI.screen = po && isQuick(po) && !po.table ? 'quick' : 'tickets'; UI.cartOpen = false; UI.modal = { type: 'cardItems', orderId: v }; render(); },
     'voice-test'() { unlockSound(); playAlert('bell'); setTimeout(() => { if (!sayText('New order! Card 1, dine in. Card 3, ready!')) toast('This device has no text-to-speech voice.'); }, 1100); },
     'sound-test'(v) { unlockSound(); setTimeout(() => playAlert(v), 50); if (!v) { UI._keepScroll = true; render(); } },
     'sound-pick'(v) { D.settings.alertSound = v; persist(); unlockSound(); playAlert(v); UI._keepScroll = true; render(); toast('Kitchen sound changed. Other devices get it through sync.'); },
