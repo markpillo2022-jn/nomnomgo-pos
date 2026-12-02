@@ -90,7 +90,20 @@ const fs = require('fs');
   await tab.click('[data-a=logout]');
   await login(tab, 'manager', '1234');
   await tab.click('[data-a=nav][data-v=settings]');
-  await tab.click('[data-a=clear-sales]'); await tab.click('[data-a=confirm-yes]');
+  // First a partial clear: an older order (5 hours ago) must survive "Last 1 hour"; the recent ones go everywhere.
+  await tab.evaluate(() => { const D = window.NNG.D; const t = Date.now() - 5 * 3600e3;
+    D.orders.push({ id: 'old1', no: 99, table: '', type: 'Take out', status: 'paid', lines: [], payments: [], totals: { subtotal: 0, discount: 0, service: 0, gst: 0, total: 0 }, createdAt: t, paidAt: t });
+    window.Sync.push(D); });
+  await tab.waitForTimeout(400);
+  await tab.click('[data-a=clear-sales]'); await tab.click('[data-a=ch-pick][data-v=h1]'); await tab.click('[data-a=ch-go]'); await tab.click('[data-a=confirm-yes]');
+  await tab.waitForTimeout(600);
+  const ids = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('nomnomgo-pos-v1')).orders.map((o) => o.id));
+  const tabIds = await ids(tab), phoneIds = await ids(phone);
+  if (tabIds.join() !== 'old1' || phoneIds.join() !== 'old1') fail('partial clear: tablet ' + tabIds + ' phone ' + phoneIds);
+  const cloudOrders = [...cloud.keys()].filter((k) => /\/orders\//.test(k));
+  if (cloudOrders.length !== 1 || !/old1/.test(cloudOrders[0])) fail('partial clear cloud: ' + cloudOrders.join(','));
+  // Then everything.
+  await tab.click('[data-a=clear-sales]'); await tab.click('[data-a=ch-pick][data-v=all]'); await tab.click('[data-a=ch-go]'); await tab.click('[data-a=confirm-yes]');
   await tab.waitForTimeout(500);
   const left = [...cloud.keys()].filter((k) => /\/(orders|kitchen|shifts|audit)\//.test(k));
   if (left.length) fail('cloud still has history: ' + left.join(','));

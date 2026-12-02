@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 51';
+  const APP_VERSION = '2 Dec 2026 · 52';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -1159,7 +1159,7 @@
     const chk = (key, label) => `<label class="chk"><input type="checkbox" data-set="${key}" ${s[key] ? 'checked' : ''}> ${label}</label>`;
     return `<div class="page">
       <div class="row wrap" style="align-items:center;gap:10px"><h2 class="grow" style="margin:0">Settings</h2>
-        <button class="btn danger" data-a="clear-sales">🗑 Clear all history</button></div>
+        <button class="btn danger" data-a="clear-sales">🗑 Clear history</button></div>
       <div class="two">
         <div class="card"><h3 style="margin-top:0">Business &amp; receipt</h3>
           ${fld('businessName', 'Business name')}
@@ -1224,7 +1224,7 @@
         <p class="muted">Everything is stored on this tablet and works without internet. Export a backup regularly (e.g. weekly) and keep it in Google Drive.</p>
         <div class="row wrap"><button class="btn" data-a="backup">Export backup</button>
           <label class="btn" style="display:inline-flex;align-items:center">Restore backup<input type="file" id="restore-file" accept=".json,application/json" hidden></label>
-          <button class="btn danger" data-a="clear-sales">Clear all sales history (all devices)</button>
+          <button class="btn danger" data-a="clear-sales">Clear history (choose how much)</button>
           <button class="btn danger" data-a="factory-reset">Reset everything</button></div>
       </div>
     </div>`;
@@ -1236,7 +1236,7 @@
     const root = $('#modal-root');
     const m = UI.modal;
     if (!m) { root.innerHTML = ''; return; }
-    const views = { cardItems: cardItemsModal, item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal, orders: ordersModal, find: findModal, fixStart: (m) => modalShell('Correct petty cash', `<label class="f">Petty cash that was in the drawer when the shift opened<input id="fix-start-amt" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(m.amount)}"></label><p class="muted" style="font-size:13px">The change is recorded in the activity log.</p>`, '<button class="btn" data-a="close-modal">Cancel</button><button class="btn primary" data-a="fix-start-save">Save</button>'), shiftClosed: shiftClosedModal, mgrPin: mgrPinModal, refund: refundModal };
+    const views = { cardItems: cardItemsModal, item: itemModal, line: lineModal, table: tableModal, ticketMore: ticketMoreModal, pay: payModal, receipt: receiptModal, editItem: editItemModal, editCat: editCatModal, editGroup: editGroupModal, editStaff: editStaffModal, importResult: importResultModal, confirm: confirmModal, clearHist: clearHistModal, orders: ordersModal, find: findModal, fixStart: (m) => modalShell('Correct petty cash', `<label class="f">Petty cash that was in the drawer when the shift opened<input id="fix-start-amt" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(m.amount)}"></label><p class="muted" style="font-size:13px">The change is recorded in the activity log.</p>`, '<button class="btn" data-a="close-modal">Cancel</button><button class="btn primary" data-a="fix-start-save">Save</button>'), shiftClosed: shiftClosedModal, mgrPin: mgrPinModal, refund: refundModal };
     const body = views[m.type] ? views[m.type](m) : '';
     root.innerHTML = `<div class="backdrop" data-a="backdrop">${body}</div>`;
   }
@@ -1530,6 +1530,34 @@
 
   // In-app confirmation (browser confirm() boxes are clumsy on tablets and blocked in some viewers).
   // Returns true when the user has just tapped "Yes" for this key; otherwise asks and returns false.
+  // Clear history: pick how much (last 1/2/3 hours, today, custom times, or everything) and see what will go first.
+  function clearRangeOf(m) {
+    const now = Date.now();
+    if (m.pick === 'h1') return [now - 3600e3, now];
+    if (m.pick === 'h2') return [now - 2 * 3600e3, now];
+    if (m.pick === 'h3') return [now - 3 * 3600e3, now];
+    if (m.pick === 'today') { const d = new Date(); d.setHours(0, 0, 0, 0); return [d.getTime(), now]; }
+    if (m.pick === 'custom') { const a = Date.parse(m.from), b = Date.parse(m.to); return isNaN(a) || isNaN(b) || b <= a ? null : [a, b]; }
+    return [0, now]; // all
+  }
+  function clearHistModal(m) {
+    const r = clearRangeOf(m);
+    const inR = (t) => r && t >= r[0] && t <= r[1];
+    const orders = r ? D.orders.filter((o) => inR(o.createdAt)) : [];
+    const paid = orders.filter((o) => o.status !== 'open' && o.status !== 'void');
+    const total = paid.reduce((a, o) => a + Calc.toCents(totalsOf(o).total), 0);
+    const opts = [['h1', 'Last 1 hour'], ['h2', 'Last 2 hours'], ['h3', 'Last 3 hours'], ['today', 'Today'], ['custom', 'Choose times'], ['all', 'Everything']];
+    const synced = Sync.state().status === 'on';
+    return modalShell('Clear history', `
+      <p class="muted" style="margin-top:0">Delete test or wrong sales made in a time range. The menu, staff, PINs and settings are never touched.</p>
+      <div class="clear-opts">${opts.map(([k, l]) => `<button class="btn ${m.pick === k ? (k === 'all' ? 'danger' : 'primary') : 'ghost'}" data-a="ch-pick" data-v="${k}">${l}</button>`).join('')}</div>
+      ${m.pick === 'custom' ? `<div class="two" style="margin-top:10px"><label class="f">From<input type="datetime-local" id="ch-from" value="${esc(m.from || '')}"></label><label class="f">To<input type="datetime-local" id="ch-to" value="${esc(m.to || '')}"></label></div>` : ''}
+      <div class="clear-sum">${!r ? 'Pick a start and an end time.' : m.pick === 'all' ? `<strong>Everything</strong>: all ${D.orders.length} orders, kitchen tickets, shifts and the activity log.`
+        : `<strong>${fmtDateTime(r[0])}</strong> to <strong>${fmtDateTime(r[1])}</strong><br>${orders.length} order${orders.length === 1 ? '' : 's'} (${money(Calc.fromCents(total))} paid) plus their kitchen tickets, shifts closed in that time and log entries. Older sales stay.`}</div>
+      <p class="muted" style="font-size:13px">${synced ? 'This is removed on every connected device.' : 'Sync is not connected, so only this device is cleared.'} It cannot be undone. Tip: Export backup first.</p>`,
+      `<button class="btn" data-a="close-modal">Cancel</button><button class="btn danger" data-a="ch-go" ${r && (orders.length || m.pick === 'all' || D.kitchen.length || D.audit.length) ? '' : 'disabled'}>Delete</button>`);
+  }
+
   function confirmed(key, text, rerun) {
     if (UI._confirmed === key) { UI._confirmed = null; return true; }
     if (!rerun) return false;
@@ -1951,8 +1979,30 @@
     },
     backup() { download(`nomnomgo-pos-backup-${dayKey()}.json`, JSON.stringify(D), 'application/json'); },
     'clear-sales'() {
+      const now = new Date(), pad = (x) => String(x).padStart(2, '0'), loc = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      UI.modal = { type: 'clearHist', pick: 'h1', from: loc(new Date(now - 3600e3)), to: loc(now) }; render();
+    },
+    'ch-pick'(v) { const m = UI.modal; if ($('#ch-from')) { m.from = $('#ch-from').value; m.to = $('#ch-to').value; } m.pick = v; render(); },
+    'ch-go'() {
+      const m = UI.modal;
+      if ($('#ch-from')) { m.from = $('#ch-from').value; m.to = $('#ch-to').value; }
+      const r = clearRangeOf(m);
+      if (!r) return toast('Pick a start and an end time.');
+      if (m.pick === 'all') return A['clear-all']();
+      const label = { h1: 'the last hour', h2: 'the last 2 hours', h3: 'the last 3 hours', today: 'today' }[m.pick] || `${fmtDateTime(r[0])} to ${fmtDateTime(r[1])}`;
+      if (!confirmed('clear-range', `Delete all orders and records from ${label}? This cannot be undone.`, () => { UI.modal = m; A['ch-go'](); })) return;
+      const c = { id: uid('clr_'), from: r[0], to: r[1], at: Date.now() };
       const synced = Sync.state().status === 'on';
-      if (!confirmed('clear-sales', `Delete ALL orders, kitchen tickets, shifts and the activity log${synced ? ' on EVERY connected device' : ' on this tablet'}? The menu, staff, PINs and settings stay. This cannot be undone.`, () => A['clear-sales']())) return;
+      Sync.applyClears(D, [c]);
+      audit('History cleared', `Deleted records from ${label}`, 0);
+      UI.modal = null; UI.ticket = newTicket(); persist(); render();
+      if (synced) Sync.clearRange(c).then(() => toast('Cleared on every device.')).catch((e) => toast('Cleared here, but the cloud copy failed: ' + e.message));
+      else toast('Cleared on this device.');
+    },
+    'clear-all'() {
+      const synced = Sync.state().status === 'on';
+      if (!confirmed('clear-sales', `Delete ALL orders, kitchen tickets, shifts and the activity log${synced ? ' on EVERY connected device' : ' on this tablet'}? The menu, staff, PINs and settings stay. This cannot be undone.`, () => A['clear-all']())) return;
+      UI.modal = null;
       const at = Date.now();
       D.syncMeta = D.syncMeta || {}; D.syncMeta.resetAt = at;
       D.orders = []; D.kitchen = []; D.shifts = []; D.audit = []; D.seq = { date: '', n: 0 };

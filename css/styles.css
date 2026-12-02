@@ -521,3 +521,7 @@ label.chk input { width: 22px; height: 22px; accent-color: var(--brand); }
 .kc-nr0 { background: #e03131; color: #fff; } .kc-nr1 { background: #9b1c1c; color: #fff; } .kc-nr2 { background: #ffa8a8; color: #1f1a17; }
 .kcard.kb-nr0 { border: 3px solid #e03131; } .kcard.kb-nr1 { border: 3px solid #9b1c1c; } .kcard.kb-nr2 { border: 3px solid #ffa8a8; }
 .kbig.new.kn-0 { background: #e03131; } .kbig.new.kn-1 { background: #9b1c1c; } .kbig.new.kn-2 { background: #ff8787; color: #1f1a17; }
+/* v·52 Clear history: choose how much */
+.clear-opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.clear-sum { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: #fff4e6; border: 1px solid #ffd8a8; line-height: 1.5; }
+@media (max-width: 600px) { .clear-opts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

@@ -65,9 +65,22 @@
     for (const k of Object.keys(sent)) if (!k.startsWith('meta/')) delete sent[k];
     return true;
   }
+  // Part of the history was cleared (e.g. the last 2 hours of test sales): drop records made inside each range.
+  const keepOnClear = (coll, r) => coll === 'shifts' && !r.closedAt; // never delete the shift that is still open
+  const inCleared = (coll, r) => !keepOnClear(coll, r) && ((D.syncMeta && D.syncMeta.clears) || []).some((c) => bornAt(r) >= c.from && bornAt(r) <= c.to);
+  function applyClears(list) {
+    D.syncMeta = D.syncMeta || {};
+    const have = D.syncMeta.clears = D.syncMeta.clears || [];
+    const fresh = (list || []).filter((c) => c && c.id && !have.some((h) => h.id === c.id));
+    if (!fresh.length) return false;
+    have.push(...fresh);
+    for (const coll of COLLECTIONS) D[coll] = (D[coll] || []).filter((r) => !inCleared(coll, r));
+    return true;
+  }
   function applyRecord(coll, data) {
     const id = data.id || data._id;
     if (bornAt(data) && bornAt(data) <= resetAt()) return false;
+    if (bornAt(data) && inCleared(coll, data)) return false;
     const list = D[coll];
     const i = list.findIndex((r) => idOf(coll, r) === id);
     const local = i >= 0 ? list[i] : null;
@@ -132,6 +145,7 @@
       const since = Date.now() - RECENT_MS;
       const metaSnap = await base.collection('meta').get();
       metaSnap.forEach((d) => { if (d.id === 'reset') applyReset((d.data() || {}).at); });
+      metaSnap.forEach((d) => { if (d.id === 'clears') applyClears((d.data() || {}).list); });
       metaSnap.forEach((d) => { if (META[d.id]) applyMeta(d.id, d.data()); });
       for (const coll of COLLECTIONS) {
         const snap = await base.collection(coll).where('_ts', '>=', since).get();
@@ -149,6 +163,7 @@
         snap.docChanges().forEach((x) => {
           if (x.type === 'removed') return;
           if (x.doc.id === 'reset') ch = applyReset((x.doc.data() || {}).at) || ch;
+          else if (x.doc.id === 'clears') ch = applyClears((x.doc.data() || {}).list) || ch;
           else if (META[x.doc.id]) ch = applyMeta(x.doc.id, x.doc.data()) || ch;
         });
         if (ch) cb({ changed: true });
@@ -187,6 +202,22 @@
     return true;
   }
 
+  // Clear only part of the history (records made between from and to) on every device.
+  async function clearRange(c) {
+    if (!db || !base) return false;
+    const ref = base.collection('meta').doc('clears');
+    const cur = await ref.get();
+    const list = ((cur.exists && cur.data().list) || []).concat([c]).slice(-50);
+    await ref.set({ list, _ts: Date.now() });
+    for (const coll of COLLECTIONS) {
+      const snap = await base.collection(coll).where('_ts', '>=', c.from).get();
+      const dels = [];
+      snap.forEach((d) => { const r = d.data() || {}; if (bornAt(r) >= c.from && bornAt(r) <= c.to && !keepOnClear(coll, r)) { dels.push(base.collection(coll).doc(d.id).delete()); delete sent[coll + '/' + d.id]; } });
+      await Promise.all(dels);
+    }
+    return true;
+  }
+
   function stop() { unsub.splice(0).forEach((f) => { try { f(); } catch (e) { /* ignore */ } }); db = null; setState('off'); }
 
   // Firestore security rules that only let the shop's own login read or write.
@@ -199,5 +230,5 @@ service cloud.firestore {
   }
 }`;
 
-  root.Sync = { start, stop, push, resetAll, config, setConfig, parseConfig, rules, state: () => state, SHOP_FIREBASE };
+  root.Sync = { start, stop, push, resetAll, clearRange, applyClears: (data, list) => { D = D || data; return applyClears(list); }, config, setConfig, parseConfig, rules, state: () => state, SHOP_FIREBASE };
 })(typeof self !== 'undefined' ? self : this);

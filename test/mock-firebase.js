@@ -21,7 +21,7 @@
     }
   }
   class Coll extends Query {
-    doc(id) { const path = this.path + '/' + id; return { set: (data) => window.__fsSet(this.path, id, JSON.parse(JSON.stringify(data))), delete: () => window.__fsDel(this.path, id), collection: (n) => new Coll(path + '/' + n) }; }
+    doc(id) { const path = this.path + '/' + id; const coll = this.path; return { get: async () => { const d = (await window.__fsGet(coll)).find((x) => x.id === id); return { exists: !!d, data: () => (d ? JSON.parse(JSON.stringify(d.data)) : undefined) }; }, set: (data) => window.__fsSet(this.path, id, JSON.parse(JSON.stringify(data))), delete: () => window.__fsDel(this.path, id), collection: (n) => new Coll(path + '/' + n) }; }
   }
   window.__fsNotify = (path, id, data) => {
     listeners.filter((l) => l.path === path && (l.min == null || (data._ts || 0) >= l.min)).forEach((l) => l.cb(snap([{ id, data }])));
