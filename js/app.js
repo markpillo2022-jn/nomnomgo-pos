@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 57';
+  const APP_VERSION = '2 Dec 2026 · 58';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -339,21 +339,19 @@
     if (m.step === 'done') {
       body = `<div class="att-done ${m.tone}"><div class="big">✓</div><div class="who">${esc(m.name)}</div><div>${esc(m.label)} at <strong>${fmtTime(m.at)}</strong></div></div>`;
     } else if (m.step === 'action' && p) {
-      // Design A (Mark): all 6 buttons always shown; the ones that don't fit right now are greyed out.
-      const r = openAtt(p.id), br = r && onBreak(r);
-      const lunchTaken = r && breaksOf(r).some((b) => b.kind === 'lunch');
-      const lastOf = (kind, f) => { const b = r && breaksOf(r).filter((x) => x.kind === kind).pop(); return b && b[f] ? fmtTime(b[f]) : ''; };
+      // Mark (2 Dec 2026): breaks are one button each with a fixed length. Pressing it counts the whole break
+      // (lunch 30 min, coffee 30 min) and it ends by itself, so cutting a break short can't add work time.
+      const r = openAtt(p.id), br = r && onBreak(r), c = payCfg();
+      const taken = (kind) => r && breaksOf(r).find((b) => b.kind === kind);
+      const lt = taken('lunch'), ct = taken('coffee');
       const btns = [
         ['in', 'TIME IN', 'g', !r, r ? `done ${fmtTime(r.in)}` : 'start of day'],
         ['out', 'TIME OUT', 'r', r && !br, 'end of day'],
-        // Mark's wording: "LUNCH IN" = going on lunch, "LUNCH OUT" = back from lunch (same for coffee).
-        ['lunch-out', 'LUNCH IN', 'o', r && !br && !lunchTaken, lunchTaken ? `done ${lastOf('lunch', 'out')}` : 'start lunch'],
-        ['lunch-in', 'LUNCH OUT', 'g', br && br.kind === 'lunch', br && br.kind === 'lunch' ? `since ${fmtTime(br.out)}` : 'back from lunch'],
-        ['coffee-out', 'COFFEE IN', 'br', r && !br, 'start break'],
-        ['coffee-in', 'COFFEE OUT', 'g', br && br.kind === 'coffee', br && br.kind === 'coffee' ? `since ${fmtTime(br.out)}` : 'back from break'],
+        ['lunch', 'LUNCH BREAK', 'o', r && !br && !lt, lt ? `taken ${fmtTime(lt.out)}–${fmtTime(lt.in)}` : `${breakLen(c.lunch)}`],
+        ['coffee', 'COFFEE BREAK', 'br', r && !br && !ct, ct ? `taken ${fmtTime(ct.out)}–${fmtTime(ct.in)}` : `${breakLen(c.coffee)}`],
       ];
       const status = !r ? '<div class="att-status idle">Not timed in yet</div>'
-        : br ? `<div class="att-status brk">${br.kind === 'lunch' ? 'On lunch' : 'On coffee break'} since ${fmtTime(br.out)}</div>`
+        : br ? `<div class="att-status brk">${br.kind === 'lunch' ? 'On lunch break' : 'On coffee break'} until ${br.in ? fmtTime(br.in) : '?'}</div>`
         : `<div class="att-status">Working since ${fmtTime(r.in)} · ${hrs(workedMs(r))}</div>`;
       body = `<button class="btn small ghost login-back" data-a="att-back">‹ Back</button><div class="att-hi">Hi ${esc(p.name)}!</div>${clockNow}${status}
         <div class="att-grid">${btns.map(([k, l, c, on, sub]) => `<button class="att-b ${on ? c : 'off'}" ${on ? `data-a="att-punch" data-v="${k}"` : 'disabled'}>${l}<small>${sub}</small></button>`).join('')}</div>
@@ -369,16 +367,19 @@
   const WDAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const hrs = (ms) => { const m = Math.round(ms / 60000); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
-  // Worked time of one record: time in to time out (or now), minus lunch. Coffee breaks count as work time.
+  // Worked time of one record: time in to time out (or now), minus the lunch and coffee breaks.
   const breaksOf = (x) => x.breaks || [];
-  const onBreak = (x) => breaksOf(x).find((b) => !b.in);
+  // On a break: an old-style break with no end yet, or a fixed break whose end time hasn't come.
+  const onBreak = (x, now = Date.now()) => breaksOf(x).find((b) => !b.in || b.in > now);
+  const breakLen = (m) => (m % 60 ? (m > 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`) : `${m / 60} hour${m === 60 ? '' : 's'}`);
   function workedMs(x, now = Date.now()) {
     if (!x.in) return 0;
     const end = x.out || now;
-    const lunch = breaksOf(x).filter((b) => b.kind === 'lunch').reduce((t, b) => t + Math.max(0, Math.min(b.in || end, end) - b.out), 0);
+    // Lunch and coffee breaks are not work time (Mark, 2 Dec 2026).
+    const lunch = breaksOf(x).reduce((t, b) => t + Math.max(0, Math.min(b.in || end, end) - b.out), 0);
     return Math.max(0, end - x.in - lunch);
   }
-  const breakText = (x, kind) => breaksOf(x).filter((b) => b.kind === kind).map((b) => `${fmtTime(b.out)}–${b.in ? fmtTime(b.in) : '<span class="att-live">now</span>'}`).join('<br>') || '-';
+  const breakText = (x, kind) => breaksOf(x).filter((b) => b.kind === kind).map((b) => `${fmtTime(b.out)}–${b.in ? fmtTime(b.in) + (b.in > Date.now() ? ' <span class="att-live">on break</span>' : '') : '<span class="att-live">now</span>'}`).join('<br>') || '-';
   function attStatus(x) {
     if (x.out) return '<span class="pill">Timed out</span>';
     const b = onBreak(x);
@@ -391,7 +392,7 @@
   // Time worked after the shift end is overtime at ₱60 an hour. All of these are editable in Settings.
   function payCfg() {
     const s = D.settings, num = (v, d) => (v === undefined || v === null || v === '' || isNaN(Number(v)) ? d : Number(v));
-    return { rate: num(s.payDaily, 400), ot: num(s.payOtHour, 60), pen: num(s.payLateMin, 1), start: s.shiftStart || '08:00', end: s.shiftEnd || '17:00' };
+    return { rate: num(s.payDaily, 400), ot: num(s.payOtHour, 60), pen: num(s.payLateMin, 1), start: s.shiftStart || '08:00', end: s.shiftEnd || '17:00', lunch: Math.max(1, num(s.lunchMins, 30)), coffee: Math.max(1, num(s.coffeeMins, 30)) };
   }
   const atClock = (t, hm) => { const d = new Date(t); const [h, m] = String(hm).split(':').map(Number); d.setHours(h || 0, m || 0, 0, 0); return d.getTime(); };
   function payDay(x, now = Date.now()) {
@@ -1367,6 +1368,8 @@
           <label class="f">Overtime per hour (₱)<input data-set="payOtHour" type="number" inputmode="decimal" value="${payCfg().ot}"></label>
           <label class="f">Shift starts<input data-set="shiftStart" type="time" value="${payCfg().start}"></label>
           <label class="f">Shift ends<input data-set="shiftEnd" type="time" value="${payCfg().end}"></label>
+          <label class="f">Lunch break (minutes)<input data-set="lunchMins" type="number" inputmode="numeric" value="${payCfg().lunch}"></label>
+          <label class="f">Coffee break (minutes)<input data-set="coffeeMins" type="number" inputmode="numeric" value="${payCfg().coffee}"></label>
           <label class="f">Late / early out penalty per minute (₱)<input data-set="payLateMin" type="number" inputmode="decimal" value="${payCfg().pen}"></label>
         </div>
         <p class="muted" style="font-size:13px;margin-bottom:0">Late = minutes after the shift starts. Early out = minutes timed out before the shift ends. Overtime = time after the shift ends.</p></div>
@@ -1772,11 +1775,11 @@
       const m = UI.att, p = crew().find((x) => x.id === m.person);
       if (!p) return A['att-back']();
       const now = Date.now(), r = openAtt(p.id), br = r && onBreak(r);
-      const labels = { in: ['Timed in', 'in'], out: ['Timed out', 'out'], 'lunch-out': ['Lunch started', 'brk'], 'lunch-in': ['Back from lunch', 'in'], 'coffee-out': ['Coffee break started', 'brk'], 'coffee-in': ['Back from coffee break', 'in'] };
+      const c = payCfg(), len = { lunch: c.lunch, coffee: c.coffee };
+      const labels = { in: ['Timed in', 'in'], out: ['Timed out', 'out'], lunch: [`Lunch break until ${fmtTime(now + c.lunch * 60000)}. Started`, 'brk'], coffee: [`Coffee break until ${fmtTime(now + c.coffee * 60000)}. Started`, 'brk'] };
       if (v === 'in' && !r) D.attendance.push({ id: uid('att_'), person: p.id, name: p.name, in: now, out: null, breaks: [], createdAt: now });
       else if (v === 'out' && r && !br) r.out = now;
-      else if ((v === 'lunch-out' || v === 'coffee-out') && r && !br) { r.breaks = breaksOf(r).concat([{ kind: v.split('-')[0], out: now, in: null }]); }
-      else if ((v === 'lunch-in' || v === 'coffee-in') && br && br.kind === v.split('-')[0]) { br.in = now; r.breaks = breaksOf(r).slice(); }
+      else if ((v === 'lunch' || v === 'coffee') && r && !br && !breaksOf(r).some((b) => b.kind === v)) { r.breaks = breaksOf(r).concat([{ kind: v, out: now, in: now + len[v] * 60000, fixed: true }]); }
       else { render(); return toast('That button does not fit right now.'); }
       persist();
       UI.att = { step: 'done', label: labels[v][0], tone: labels[v][1], name: p.name, at: now }; render();
