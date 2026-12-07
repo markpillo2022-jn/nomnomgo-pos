@@ -40,7 +40,7 @@
     return new Promise((res, rej) => {
       if (document.querySelector(`script[src="${src}"]`)) return res();
       const s = document.createElement('script');
-      s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load Firebase (no internet?)'));
+      s.src = src; s.onload = res; s.onerror = () => { s.remove(); rej(new Error('Could not load Firebase (no internet?)')); }; // removed so a retry loads it again
       document.head.appendChild(s);
     });
   }
