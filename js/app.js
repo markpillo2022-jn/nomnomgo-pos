@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 59';
+  const APP_VERSION = '7 Dec 2026 · 60';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -43,6 +43,18 @@
     if (!Store.save(D)) toast('Could not save. Storage may be full: export a backup in Settings.');
     if (self.Sync) Sync.push(D);
   };
+  // Kitchen orders that were never marked Served (e.g. from an earlier day) would stay on the kitchen screen forever,
+  // because the cashier's Orders tab only shows today's cards. Clear them once they are 12 hours old.
+  // They are NOT counted as served (no servedAt), and they do not show on the kitchen SERVED tab.
+  const STALE_KITCHEN_MS = 12 * 3600e3;
+  function clearStaleKitchen() {
+    const cut = Date.now() - STALE_KITCHEN_MS;
+    let n = 0;
+    (D.kitchen || []).forEach((k) => {
+      if (k.status !== 'done' && (k.createdAt || 0) < cut) { k.status = 'done'; k.doneAt = Date.now(); k.autoCleared = true; n++; }
+    });
+    return n;
+  }
 
   const pad2 = (n) => String(n).padStart(2, '0');
   const dayKey = (d = new Date()) => { d = new Date(d); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
@@ -747,7 +759,7 @@
     const lists = { new: [], cooking: [], ready: [], served: [] };
     active.forEach((t) => lists[group(t)].push(t));
     // Served = the cashier tapped Served (food handed over). Today's only, newest first.
-    lists.served = D.kitchen.filter((t) => t.status === 'done' && dayKey(t.doneAt || t.createdAt) === dayKey()).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+    lists.served = D.kitchen.filter((t) => t.status === 'done' && !t.autoCleared && dayKey(t.doneAt || t.createdAt) === dayKey()).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
     // A new order arriving always jumps to the New tab.
     const newIds = lists.new.map((t) => t.id).join(',');
     if (lists.new.length && newIds !== UI._kSeenNew && lists.new.some((t) => !(UI._kSeenNew || '').includes(t.id))) UI.kTab = 'new';
@@ -2437,6 +2449,7 @@
   // Keep screens in sync if the POS is open in two tabs on the same device (e.g. kitchen view in a second window).
   function onSync(ev) {
     // A menu from a device that has not got the new layout yet: apply it and share it back.
+    if (ev && ev.changed && clearStaleKitchen()) persist();
     if (ev && ev.changed) { if (Store.applyMenuLayout(D) | resetOwnerPin() | removeVat()) persist(); else if (dropTestAttendance()) Store.save(D); else Store.save(D); }
     if (UI.user) { const me = D.staff.find((p) => p.id === UI.user.id); if (me) UI.user = me; } // staff list may have been replaced by the sync
     const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
@@ -2461,6 +2474,7 @@
       history.pushState({ nng: 'app' }, '');
     });
   } catch (e) { /* history not available */ }
+  if (clearStaleKitchen()) Store.save(D);
   render();
   if (self.Sync) Sync.start(D, onSync);
   window.addEventListener('storage', (e) => {
@@ -2588,7 +2602,7 @@
       el.classList.toggle('late', ms >= 20 * 60000);
     });
   }, 1000);
-  setInterval(() => { if (UI.user && UI.screen === 'kitchen' && !UI.modal) { UI._keepScroll = true; render(); } }, 30000);
+  setInterval(() => { if (clearStaleKitchen()) persist(); if (UI.user && UI.screen === 'kitchen' && !UI.modal) { UI._keepScroll = true; render(); } }, 30000);
 
   // Expose for debugging / tests.
   window.NNG = { D, UI, render, A };
