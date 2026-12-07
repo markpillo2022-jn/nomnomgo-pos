@@ -49,21 +49,19 @@ const path = require('path');
   if (await p.$('#start-cash')) fail('asked for petty cash again while the shift is open');
   if (!(await p.$('.register'))) fail('should go straight to Register');
 
-  // Owner: locks as soon as the app is hidden or closed; PIN returns to the same screen.
+  // Owner (Mark, 7 Dec 2026): stays signed in through a refresh and switching apps; leaves with Log out.
   await p.click('[data-a=logout]');
   await login('manager', '1234');
   await p.click('[data-a=nav][data-v=reports]');
   await p.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
-  if (!(await p.$('[data-a=unlock-pin]'))) fail('owner not locked when app hidden');
+  if (await p.$('[data-a=unlock-pin]')) fail('owner locked when app hidden');
   await p.evaluate(() => { Object.defineProperty(document, 'hidden', { value: false, configurable: true }); });
-  for (const d of '9999') await p.click(`[data-a=unlock-pin][data-v="${d}"]`);
-  if (!(await p.$('[data-a=unlock-pin]'))) fail('wrong PIN unlocked the owner');
-  for (const d of '1234') await p.click(`[data-a=unlock-pin][data-v="${d}"]`);
-  if (!(await p.$('[data-a=nav][data-v=reports].active'))) fail('owner not back on Reports after unlock');
   await p.reload();
-  if (!(await p.$('[data-a=unlock-pin]'))) fail('owner not locked after the app was closed');
-  for (const d of '1234') await p.click(`[data-a=unlock-pin][data-v="${d}"]`);
-  if (!(await p.$('[data-a=nav][data-v=reports].active'))) fail('owner not back on Reports after reopening');
+  if (await p.$('[data-a=unlock-pin]')) fail('owner asked for PIN after a refresh');
+  if (!(await p.$('[data-a=nav][data-v=reports].active'))) fail('owner not back on Reports after refresh');
+  await p.click('[data-a=logout]');
+  await p.reload();
+  if (!(await p.$('[data-a=login-role]'))) fail('owner still signed in after Log out');
 
   if (errors.length) fail('page errors: ' + errors.join(' | '));
   console.log('SESSION E2E passed');

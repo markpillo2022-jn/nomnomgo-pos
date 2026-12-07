@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '2 Dec 2026 · 59';
+  const APP_VERSION = '7 Dec 2026 · 61';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -43,10 +43,23 @@
     if (!Store.save(D)) toast('Could not save. Storage may be full: export a backup in Settings.');
     if (self.Sync) Sync.push(D);
   };
+  // Kitchen orders that were never marked Served (e.g. from an earlier day) would stay on the kitchen screen forever,
+  // because the cashier's Orders tab only shows today's cards. Clear them once they are 12 hours old.
+  // They are NOT counted as served (no servedAt), and they do not show on the kitchen SERVED tab.
+  const STALE_KITCHEN_MS = 12 * 3600e3;
+  function clearStaleKitchen() {
+    const cut = Date.now() - STALE_KITCHEN_MS;
+    let n = 0;
+    (D.kitchen || []).forEach((k) => {
+      if (k.status !== 'done' && (k.createdAt || 0) < cut) { k.status = 'done'; k.doneAt = Date.now(); k.autoCleared = true; n++; }
+    });
+    return n;
+  }
 
   const pad2 = (n) => String(n).padStart(2, '0');
   const dayKey = (d = new Date()) => { d = new Date(d); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
   const fmtTime = (t) => { const d = new Date(t); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+  const fmtDay = (k) => new Date(k + 'T00:00:00').toLocaleDateString('en-PH', { weekday: 'short', day: 'numeric', month: 'short' });
   const fmtDateTime = (t) => { const d = new Date(t); return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()} ${fmtTime(t)}`; };
   const orderNo = (o) => '#' + String(o.no).padStart(3, '0');
 
@@ -173,8 +186,8 @@
 
   // Stay signed in until the person taps Log out: survives the back button, switching apps,
   // the phone closing the app in the background, and reloads. The unsaved order is kept too.
-  // Owner/manager is stricter: locks the moment the app is hidden or closed, and after 1 minute without a touch.
-  // Unlocking with the PIN returns to the same screen.
+  // Owner/manager too (Mark, 7 Dec 2026): a refresh or switching apps no longer asks for the PIN again.
+  // The owner signs out with the Log out button. (The lock screen code stays for an old saved state.)
   const SESSION_KEY = 'nomnomgo-session';
   const MGR_IDLE_MS = 60 * 1000;
   let lastTouch = Date.now();
@@ -208,7 +221,6 @@
       const who = D.staff.find((p) => p.id === s.userId && p.active !== false);
       if (!who) return localStorage.removeItem(SESSION_KEY);
       UI.user = who;
-      if (who.role === 'manager') UI.locked = true; // app was closed: owner must enter the PIN again
       ['receiptsDay', 'report', 'itemsTab'].forEach((k) => { if (s[k]) UI[k] = s[k]; });
       UI.screen = s.screen || 'register';
       if (s.cat && catById(s.cat)) UI.cat = s.cat;
@@ -300,7 +312,7 @@
       ${nav.map(([s, label, b]) => `<button class="nav-btn ${UI.screen === s ? 'active' : ''}" data-a="nav" data-v="${s}">${label}${b ? `<span class="badge">${b}</span>` : ''}</button>`).join('')}
       <div class="spacer"></div>
       <span class="who"><i class="offline-dot ${navigator.onLine ? '' : 'off'}" title="${navigator.onLine ? 'Online' : 'Offline: still working, data saved on this tablet'}"></i>${esc(UI.user.name)}</span>
-      <button class="nav-btn" data-a="logout">Lock</button>
+      <button class="nav-btn" data-a="logout">Log out</button>
     </div>`;
   }
 
@@ -668,7 +680,10 @@
   function ticketsView() {
     const n = +settings().cards || 0;
     const mgr = isMgr();
-    const today = dayKey();
+    const realToday = dayKey();
+    // Owner/manager can look at an earlier day (Mark, 7 Dec 2026) to find and clear orders never marked Served.
+    const today = mgr && UI.ordersDay ? UI.ordersDay : realToday;
+    const past = today !== realToday;
     const todays = D.orders.filter((o) => dayKey(o.createdAt) === today && o.status !== 'void');
     // Which round an order's card is in: 0 = 1..30, 1 = 1B..30B, 2 = 1C..30C ...
     const roundOf = (o) => o.cardSeq ? Math.floor((o.cardSeq - 1) / n) : Math.max(0, cardOrdersOn(o.table, today).findIndex((x) => x.id === o.id));
@@ -685,7 +700,8 @@
       const cls = unpaid ? 'pending unpaid' : done ? 'done ' + typeClass(o.type) : 'pending' + (kt && kt.status === 'ready' ? ' ready' : '');
       const status = unpaid ? 'Not paid' : done ? `Served ✓` : kt ? `Kitchen: ${K_STEPS[kt.status || 'new']}` : 'Paid · to serve';
       // A served box opens that order (not whatever is on the card now).
-      const act = done ? (mgr ? `data-a="view-receipt" data-v="${o.id}"` : `data-a="card-items" data-v="${o.id}"`) : `data-a="table-tile" data-v="${c}"`;
+      const act = done ? (mgr ? `data-a="view-receipt" data-v="${o.id}"` : `data-a="card-items" data-v="${o.id}"`)
+        : past ? (unpaid ? `data-a="open-order" data-v="${o.id}"` : `data-a="serve-ask" data-v="${o.id}"`) : `data-a="table-tile" data-v="${c}"`;
       return `<button class="card-tile ${cls}" ${act} data-card="${c}">
         <div class="lbl">${esc(o.type)}</div>
         <div class="t"><span class="t-num" data-a="card-items" data-v="${o.id}" role="button" aria-label="Show items">${esc(tag)}</span></div>
@@ -699,11 +715,16 @@
       Array.from({ length: n }, (_, i) => { const c = String(i + 1); return slot(c, r); }).join('')).join('') : '';
     const noCard = openOrders().filter((o) => !o.table && !isQuick(o));
     const served = D.orders.filter((o) => o.servedAt && dayKey(o.servedAt) === today);
+    // Owner: paid orders from earlier days that nobody marked Served.
+    const stuck = mgr ? D.orders.filter((o) => o.table && o.status === 'paid' && !o.servedAt && dayKey(o.createdAt) < realToday) : [];
+    const stuckDays = [...new Set(stuck.map((o) => dayKey(o.createdAt)))].sort();
     const cnt = (re) => served.filter((o) => re.test(o.type)).length;
     return `<div class="page">
-      <div class="row wrap" style="margin-bottom:10px"><h2 class="grow" style="margin:0">Orders</h2>
+      <div class="row wrap" style="margin-bottom:10px"><h2 class="grow" style="margin:0">Orders${past ? ' · ' + esc(fmtDay(today)) : ''}</h2>
+        ${mgr ? `<label class="f" style="margin:0"><input type="date" id="orders-day" value="${today}" max="${realToday}"></label>${past ? '<button class="btn small" data-a="orders-today">Back to today</button>' : ''}` : ''}
         <span class="legend"><i class="pending"></i>Waiting</span><span class="legend"><i class="dine"></i>Dine in done</span><span class="legend"><i class="take"></i>Take out done</span><span class="legend"><i class="deliv"></i>Delivery done</span><span class="legend"><i class="free"></i>Free</span></div>
-      <div class="muted" style="margin:-4px 0 10px;font-weight:600">Served today: ${cnt(/dine/i)} dine in · ${cnt(/take/i)} take out · ${cnt(/deliv/i)} delivery · quick orders are in the Quick orders tab</div>
+      ${stuck.length ? `<div class="card" style="background:#fff3bf;margin-bottom:10px"><strong>${stuck.length} paid order${stuck.length === 1 ? ' was' : 's were'} never marked Served</strong> on ${stuckDays.map((d) => `<button class="btn small" data-a="orders-day" data-v="${d}">${esc(fmtDay(d))}</button>`).join(' ')}. Open the day, tap the orange card, then tap Served.</div>` : ''}
+      <div class="muted" style="margin:-4px 0 10px;font-weight:600">Served ${past ? 'that day' : 'today'}: ${cnt(/dine/i)} dine in · ${cnt(/take/i)} take out · ${cnt(/deliv/i)} delivery · quick orders are in the Quick orders tab</div>
       <div class="card-grid">${tiles || '<div class="muted">Set the number of cards in Settings.</div>'}</div>
       ${noCard.length ? `<h3 style="margin-top:22px">Older orders without a card, not paid yet</h3><div class="card-grid">
         ${noCard.map((o) => `<button class="card-tile pending unpaid" data-a="open-order" data-v="${o.id}"><div class="lbl">${esc(o.type)}</div><div class="t"><span class="t-num" data-a="card-items" data-v="${o.id}" role="button" aria-label="Show items">${orderNo(o)}</span></div><div class="s">Not paid</div></button>`).join('')}
@@ -747,7 +768,7 @@
     const lists = { new: [], cooking: [], ready: [], served: [] };
     active.forEach((t) => lists[group(t)].push(t));
     // Served = the cashier tapped Served (food handed over). Today's only, newest first.
-    lists.served = D.kitchen.filter((t) => t.status === 'done' && dayKey(t.doneAt || t.createdAt) === dayKey()).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+    lists.served = D.kitchen.filter((t) => t.status === 'done' && !t.autoCleared && dayKey(t.doneAt || t.createdAt) === dayKey()).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
     // A new order arriving always jumps to the New tab.
     const newIds = lists.new.map((t) => t.id).join(',');
     if (lists.new.length && newIds !== UI._kSeenNew && lists.new.some((t) => !(UI._kSeenNew || '').includes(t.id))) UI.kTab = 'new';
@@ -2039,6 +2060,9 @@
     'sound-test'(v) { unlockSound(); setTimeout(() => playAlert(v), 50); if (!v) { UI._keepScroll = true; render(); } },
     'sound-pick'(v) { D.settings.alertSound = v; persist(); unlockSound(); playAlert(v); UI._keepScroll = true; render(); toast('Kitchen sound changed. Other devices get it through sync.'); },
     'card-items'(v) { UI.modal = { type: 'cardItems', orderId: v }; render(); },
+    'orders-day'(v) { UI.ordersDay = v === dayKey() ? null : v; render(); window.scrollTo(0, 0); },
+    'orders-today'() { UI.ordersDay = null; render(); },
+    'serve-ask'(v) { const o = D.orders.find((x) => x.id === v); if (!o) return; UI.modal = { type: 'find', paidCard: cardTag(o.table, o), orderId: v }; render(); },
     'table-tile'(v) {
       const u = cardUse(v);
       if (u && u.state === 'unpaid') return loadOrder(u.order.id);
@@ -2049,8 +2073,15 @@
     },
     'free-card'(v) {
       const o = D.orders.find((x) => x.id === v);
-      if (o && !o.servedAt) { o.servedAt = Date.now(); o.servedBy = UI.user.name; }
-      D.kitchen.forEach((k) => { if (k.orderId === v && k.status !== 'done') { k.status = 'done'; k.doneAt = Date.now(); } });
+      if (o && !o.servedAt) {
+        // An order from an earlier day (cleared later by the owner): record it as served when it was ready,
+        // so today's served count and serving times are not thrown off.
+        const late = dayKey(o.createdAt) < dayKey();
+        const k = late ? kitchenOf(o) : null;
+        o.servedAt = late ? ((k && k.readyAt) || o.paidAt || o.createdAt) : Date.now(); o.servedBy = UI.user.name;
+        if (late) o.servedLate = Date.now();
+      }
+      D.kitchen.forEach((k) => { if (k.orderId === v && k.status !== 'done') { k.status = 'done'; k.doneAt = Date.now(); if (o && o.servedLate) k.autoCleared = true; } });
       persist(); UI.modal = null; render();
       toast(o ? `Card ${cardTag(o.table, o)} served${o.servedAt ? ' in ' + mins(o.servedAt - o.createdAt) : ''}.` : 'Served.');
     },
@@ -2397,6 +2428,7 @@
       };
       img.onerror = () => toast('Could not read that picture.');
       img.src = URL.createObjectURL(el.files[0]);
+    } else if (el.id === 'orders-day') { UI.ordersDay = el.value && el.value !== dayKey() ? el.value : null; render();
     } else if (el.id === 'receipts-day') { UI.receiptsDay = el.value || dayKey(); render(); }
     else if (el.id === 'rep-from' || el.id === 'rep-to') { UI.report[el.id === 'rep-from' ? 'from' : 'to'] = el.value; render(); }
     else if (el.id === 'imp-file' && el.files[0]) {
@@ -2437,6 +2469,7 @@
   // Keep screens in sync if the POS is open in two tabs on the same device (e.g. kitchen view in a second window).
   function onSync(ev) {
     // A menu from a device that has not got the new layout yet: apply it and share it back.
+    if (ev && ev.changed && clearStaleKitchen()) persist();
     if (ev && ev.changed) { if (Store.applyMenuLayout(D) | resetOwnerPin() | removeVat()) persist(); else if (dropTestAttendance()) Store.save(D); else Store.save(D); }
     if (UI.user) { const me = D.staff.find((p) => p.id === UI.user.id); if (me) UI.user = me; } // staff list may have been replaced by the sync
     const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
@@ -2446,9 +2479,6 @@
   }
   restoreSession();
   ['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, () => { lastTouch = Date.now(); }, true));
-  document.addEventListener('visibilitychange', () => { if (document.hidden) lockOwner(); });
-  window.addEventListener('pagehide', lockOwner);
-  setInterval(() => { if (isMgr() && !UI.locked && Date.now() - lastTouch > MGR_IDLE_MS) lockOwner(); }, 5000);
   // Android back button: close the open popup or order sheet instead of leaving the app.
   try {
     history.replaceState({ nng: 'base' }, '');
@@ -2461,8 +2491,22 @@
       history.pushState({ nng: 'app' }, '');
     });
   } catch (e) { /* history not available */ }
+  if (clearStaleKitchen()) Store.save(D);
   render();
   if (self.Sync) Sync.start(D, onSync);
+  // Never leave a device disconnected (Mark, 7 Dec 2026: staff can't open Settings to tap Reconnect).
+  // If sync failed, e.g. the app opened without internet, try again when the internet is back and every minute.
+  // The shop login stays saved on the device through app updates; only "Disconnect this device" removes it.
+  let syncRetryAt = 0;
+  function retrySync() {
+    if (!self.Sync || !Sync.config()) return;
+    const st = Sync.state();
+    if (st.status !== 'error' || !navigator.onLine || Date.now() - syncRetryAt < 20000) return;
+    if (/^(Wrong email|This shop login|That email)/.test(st.message || '')) return; // needs a person to fix the login
+    syncRetryAt = Date.now(); Sync.stop(); Sync.start(D, onSync);
+  }
+  window.addEventListener('online', () => setTimeout(retrySync, 3000));
+  setInterval(retrySync, 60000);
   window.addEventListener('storage', (e) => {
     if (e.key !== Store.KEY || !e.newValue) return;
     const fresh = JSON.parse(e.newValue);
@@ -2588,7 +2632,7 @@
       el.classList.toggle('late', ms >= 20 * 60000);
     });
   }, 1000);
-  setInterval(() => { if (UI.user && UI.screen === 'kitchen' && !UI.modal) { UI._keepScroll = true; render(); } }, 30000);
+  setInterval(() => { if (clearStaleKitchen()) persist(); if (UI.user && UI.screen === 'kitchen' && !UI.modal) { UI._keepScroll = true; render(); } }, 30000);
 
   // Expose for debugging / tests.
   window.NNG = { D, UI, render, A };
