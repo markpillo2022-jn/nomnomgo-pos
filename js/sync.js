@@ -22,7 +22,7 @@
     messagingSenderId: '562921002268',
     appId: '1:562921002268:web:947c203aa2b062ce4b16d9',
   };
-  const RECENT_MS = 3 * 864e5; // live-listen to the last 3 days; older history stays on each device
+  const RECENT_MS = 36 * 3600e3; // live-listen to the last 36 hours (keeps the free daily Firebase limit low); older history stays on each device
 
   let db = null, D = null, onRemote = null, base = null;
   let state = { status: 'off', message: '' };
@@ -160,22 +160,19 @@
       metaSnap.forEach((d) => { if (d.id === 'reset') applyReset((d.data() || {}).at); });
       metaSnap.forEach((d) => { if (d.id === 'clears') applyClears((d.data() || {}).list); });
       metaSnap.forEach((d) => { if (META[d.id]) applyMeta(d.id, d.data()); });
-      for (const coll of COLLECTIONS) {
-        const snap = await base.collection(coll).where('_ts', '>=', since).get();
-        snap.forEach((d) => applyRecord(coll, d.data()));
-        for (const r of D[coll]) { const id = idOf(coll, r); if (id && r._ts && sent[coll + '/' + id] === undefined) sent[coll + '/' + id] = keyOf(r); }
-      }
-      for (const name of Object.keys(META)) if (D.syncMeta && D.syncMeta[name] && !sent['meta/' + name]) sent['meta/' + name] = keyOf(clean(META[name](D)));
-      try { // remove the test attendance from the cloud (only finds anything the first time)
-        const old = await base.collection('attendance').where('createdAt', '<', ATT_BEFORE).get();
-        const dels = []; old.forEach((d) => { dels.push(base.collection('attendance').doc(d.id).delete()); delete sent['attendance/' + d.id]; });
-        await Promise.all(dels);
-      } catch (e) { /* try again next start */ }
-      cb({ changed: true });
-      setState('on', 'Connected');
-      push(); // anything only this device has
-
-      // Then listen live.
+      // Each collection is read ONCE: the live listener's first answer is the initial download
+      // (reading it with get() first and then listening doubled every start's use of the free daily limit).
+      const first = new Set();
+      let ready = false;
+      const whenAllLoaded = () => {
+        for (const coll of COLLECTIONS) for (const r of D[coll]) { const id = idOf(coll, r); if (id && r._ts && sent[coll + '/' + id] === undefined) sent[coll + '/' + id] = keyOf(r); }
+        for (const name of Object.keys(META)) if (D.syncMeta && D.syncMeta[name] && !sent['meta/' + name]) sent['meta/' + name] = keyOf(clean(META[name](D)));
+        ready = true;
+        cb({ changed: true });
+        setState('on', 'Connected');
+        push(); // anything only this device has
+        cleanOldAttendance();
+      };
       unsub.push(base.collection('meta').onSnapshot((snap) => {
         let ch = false;
         snap.docChanges().forEach((x) => {
@@ -188,8 +185,9 @@
       }, listenError));
       for (const coll of COLLECTIONS) {
         unsub.push(base.collection(coll).where('_ts', '>=', since).onSnapshot((snap) => {
-            let ch = false;
+          let ch = false;
           snap.docChanges().forEach((x) => { if (x.type !== 'removed') ch = applyRecord(coll, x.doc.data()) || ch; });
+          if (!ready) { first.add(coll); if (first.size === COLLECTIONS.length) whenAllLoaded(); return; }
           if (ch) cb({ changed: true, coll });
         }, listenError));
       }
@@ -234,6 +232,16 @@
       await Promise.all(dels);
     }
     return true;
+  }
+
+  async function cleanOldAttendance() { // remove the test attendance from the cloud (only finds anything the first time)
+    try {
+      if (localStorage.getItem('nomnomgo-att-cleaned')) return;
+      const old = await base.collection('attendance').where('createdAt', '<', ATT_BEFORE).get();
+      const dels = []; old.forEach((d) => { dels.push(base.collection('attendance').doc(d.id).delete()); delete sent['attendance/' + d.id]; });
+      await Promise.all(dels);
+      localStorage.setItem('nomnomgo-att-cleaned', '1');
+    } catch (e) { /* try again next start */ }
   }
 
   // After the phone screen was off, make Firestore reconnect now instead of waiting (cheap: it resumes, no full re-read).

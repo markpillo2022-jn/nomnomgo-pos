@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '12 Dec 2026 · 62';
+  const APP_VERSION = '12 Dec 2026 · 63';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -2513,19 +2513,23 @@
   // Never leave a device disconnected (Mark, 7 Dec 2026: staff can't open Settings to tap Reconnect).
   // If sync failed, e.g. the app opened without internet, try again when the internet is back and every minute.
   // The shop login stays saved on the device through app updates; only "Disconnect this device" removes it.
-  let syncRetryAt = 0;
+  let syncRetryAt = 0, syncFails = 0;
   function retrySync() {
     if (!self.Sync || !Sync.config()) return;
     const st = Sync.state();
-    if (st.status !== 'error' || !navigator.onLine || Date.now() - syncRetryAt < 20000) return;
+    if (st.status !== 'error' || !navigator.onLine) { if (st.status === 'on') syncFails = 0; return; }
+    // Wait longer after each failed try (1, 2, 4 … up to 15 minutes): every restart downloads the recent orders again,
+    // and retrying every minute could use up the shop's free daily Firebase limit.
+    const wait = /free daily Firebase limit/.test(st.message || '') ? 15 * 60e3 : Math.min(15 * 60e3, 60e3 * Math.pow(2, syncFails));
+    if (Date.now() - syncRetryAt < wait) return;
     if (/^(Wrong email|This shop login|That email)/.test(st.message || '')) return; // needs a person to fix the login
-    syncRetryAt = Date.now(); Sync.stop(); Sync.start(D, onSync);
+    syncFails++; syncRetryAt = Date.now(); Sync.stop(); Sync.start(D, onSync);
   }
   window.addEventListener('online', () => setTimeout(retrySync, 3000));
   // When the phone screen turns back on: reconnect straight away so orders made meanwhile show up.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible' || !self.Sync || !Sync.config()) return;
-    if (Sync.state().status === 'error') { syncRetryAt = 0; retrySync(); } else Sync.kick();
+    if (Sync.state().status === 'error') retrySync(); else Sync.kick();
   });
   setInterval(retrySync, 60000);
   // Safety net: every 3 minutes while the screen is on, make the live connection reconnect, in case a phone
