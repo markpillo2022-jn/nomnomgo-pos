@@ -32,6 +32,9 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 .who { font-size: 14px; color: #d8cfc9; white-space: nowrap; }
 .offline-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); display: inline-block; margin-right: 6px; }
 .offline-dot.off { background: var(--warn); }
+.sync-banner { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: #c92a2a; color: #fff; font-weight: 700; font-size: 15px; line-height: 1.3; }
+.sync-banner span { flex: 1; }
+.sync-banner button { flex: none; background: #fff; color: #c92a2a; border: 0; border-radius: 8px; padding: 8px 12px; font-weight: 800; font-size: 14px; }
 
 /* Buttons */
 .btn { padding: 12px 18px; border-radius: 12px; background: #ece6e1; font-weight: 600; min-height: 48px; }

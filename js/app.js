@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '7 Dec 2026 · 61';
+  const APP_VERSION = '12 Dec 2026 · 62';
   const D = Store.load();
   if (Store.applyMenuLayout(D)) Store.save(D);
   // One-time Owner PIN reset (2 Dec 2026): the tablet's owner PIN stopped working after a PIN change. Sets the Owner back
@@ -266,7 +266,7 @@
     const view = screens[UI.screen] || registerView;
     const scrollEl = $('.page, .items', app);
     const scroll = scrollEl ? scrollEl.scrollTop : 0;
-    app.innerHTML = topbar() + view();
+    app.innerHTML = topbar() + syncBanner() + view();
     const again = $('.page, .items', app);
     if (again && UI._keepScroll) again.scrollTop = scroll;
     UI._keepScroll = false;
@@ -314,6 +314,19 @@
       <span class="who"><i class="offline-dot ${navigator.onLine ? '' : 'off'}" title="${navigator.onLine ? 'Online' : 'Offline: still working, data saved on this tablet'}"></i>${esc(UI.user.name)}</span>
       <button class="nav-btn" data-a="logout">Log out</button>
     </div>`;
+  }
+
+  // A red strip on every screen when this device is not sharing orders with the others (Mark, 12 Dec 2026:
+  // the kitchen phone stopped getting orders and nobody could see why).
+  function syncBanner() {
+    if (!self.Sync) return '';
+    const st = Sync.state();
+    let msg = '';
+    if (!Sync.config()) msg = isMgr() ? 'This device is not connected to the other devices. Connect it in Settings &gt; Sync between devices.' : 'This device is not connected to the other devices, so orders are not shared. Ask the owner to connect it.';
+    else if (!navigator.onLine) msg = 'No internet. Orders are not reaching the other devices. Check the Wi-Fi or mobile data.';
+    else if (st.status === 'error') msg = 'Not syncing with the other devices: ' + esc(st.message);
+    if (!msg) return '';
+    return `<div class="sync-banner"><span>⚠️ ${msg}</span>${Sync.config() ? '<button data-a="sync-retry">Try again</button>' : ''}</div>`;
   }
 
   function loginView() {
@@ -2467,6 +2480,7 @@
   });
 
   // Keep screens in sync if the POS is open in two tabs on the same device (e.g. kitchen view in a second window).
+  let lastSyncStatus = '';
   function onSync(ev) {
     // A menu from a device that has not got the new layout yet: apply it and share it back.
     if (ev && ev.changed && clearStaleKitchen()) persist();
@@ -2474,7 +2488,9 @@
     if (UI.user) { const me = D.staff.find((p) => p.id === UI.user.id); if (me) UI.user = me; } // staff list may have been replaced by the sync
     const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
     if (!UI.user || UI.modal || typing) return;
-    if (ev && ev.statusOnly && UI.screen !== 'settings') return;
+    const stNow = self.Sync ? Sync.state().status : '';
+    const stChanged = stNow !== lastSyncStatus; lastSyncStatus = stNow;
+    if (ev && ev.statusOnly && UI.screen !== 'settings' && !stChanged) return;
     UI._keepScroll = true; render();
   }
   restoreSession();
@@ -2506,6 +2522,11 @@
     syncRetryAt = Date.now(); Sync.stop(); Sync.start(D, onSync);
   }
   window.addEventListener('online', () => setTimeout(retrySync, 3000));
+  // When the phone screen turns back on: reconnect straight away so orders made meanwhile show up.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !self.Sync || !Sync.config()) return;
+    if (Sync.state().status === 'error') { syncRetryAt = 0; retrySync(); } else Sync.kick();
+  });
   setInterval(retrySync, 60000);
   window.addEventListener('storage', (e) => {
     if (e.key !== Store.KEY || !e.newValue) return;

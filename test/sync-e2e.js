@@ -48,6 +48,7 @@ const fs = require('fs');
   await tab.dispatchEvent('[data-set=businessName]', 'change');
   await connect(tab, 'wrong');
   await tab.waitForSelector('text=Wrong email or password.');
+  await tab.waitForSelector('.sync-banner'); // every screen shows a red "not syncing" strip
   // After an error the form stays open; a phone-typed email with spaces/capitals still works.
   await tab.fill('#sync-email', ' Shop@NomNomGo.test\u200B ');
   await tab.fill('#sync-pass', 'secret');
@@ -68,6 +69,8 @@ const fs = require('fs');
   await phone.click('[data-a=logout]');
   await login(phone, 'kitchen', ''); // kitchen logs in without a PIN
   await phone.waitForSelector('.ktabs');
+  // The kitchen phone's clock runs an hour fast: the cashier's later changes must still win.
+  await phone.evaluate(() => { const real = Date.now; Date.now = () => real() + 3600e3; });
 
   // Cashier on the tablet sells a dine-in order on card 4 -> appears on the phone as NEW.
   await tab.click('[data-a=logout]');

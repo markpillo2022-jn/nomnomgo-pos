@@ -34,6 +34,14 @@
   const clean = (o) => JSON.parse(JSON.stringify(o));
   const keyOf = (o) => { const c = Object.assign({}, o); delete c._ts; return JSON.stringify(c); };
   const idOf = (coll, r) => r.id || (coll === 'audit' ? 'a_' + r.at + '_' + String(r.action || '').replace(/\W+/g, '') : null);
+  // Plain words for the errors staff may see on screen.
+  function friendly(e) {
+    const m = (e && (e.message || e.code)) || String(e);
+    if (/quota|resource-exhausted|RESOURCE_EXHAUSTED/i.test(m + ' ' + (e && e.code))) return 'The free daily Firebase limit is used up. Sync comes back by itself after 4 PM.';
+    if (/permission/i.test(m)) return 'The shop login was refused by Firebase (' + m + ').';
+    return m;
+  }
+  const listenError = (e) => setState('error', friendly(e));
   const setState = (status, message) => { state = { status, message: message || '' }; if (onRemote) onRemote({ statusOnly: true }); };
 
   function loadScript(src) {
@@ -116,8 +124,9 @@
         const id = idOf(coll, r); if (!id) continue;
         const k = keyOf(r);
         if (sent[coll + '/' + id] === k) continue;
-        r._ts = now; sent[coll + '/' + id] = k;
-        base.collection(coll).doc(id).set(Object.assign(clean(r), { _id: id })).catch((e) => setState('error', e.message));
+        // Always newer than the copy it replaces, even if this device's clock is behind another device's.
+        r._ts = Math.max(now, (r._ts || 0) + 1); sent[coll + '/' + id] = k;
+        base.collection(coll).doc(id).set(Object.assign(clean(r), { _id: id })).catch(listenError);
       }
     }
     for (const name of Object.keys(META)) {
@@ -125,7 +134,7 @@
       const k = keyOf(v);
       if (sent['meta/' + name] === k) continue;
       sent['meta/' + name] = k; D.syncMeta[name] = now;
-      base.collection('meta').doc(name).set(Object.assign(v, { _ts: now })).catch((e) => setState('error', e.message));
+      base.collection('meta').doc(name).set(Object.assign(v, { _ts: now })).catch(listenError);
     }
   }
 
@@ -176,13 +185,13 @@
           else if (META[x.doc.id]) ch = applyMeta(x.doc.id, x.doc.data()) || ch;
         });
         if (ch) cb({ changed: true });
-      }, (e) => setState('error', e.message)));
+      }, listenError));
       for (const coll of COLLECTIONS) {
         unsub.push(base.collection(coll).where('_ts', '>=', since).onSnapshot((snap) => {
             let ch = false;
           snap.docChanges().forEach((x) => { if (x.type !== 'removed') ch = applyRecord(coll, x.doc.data()) || ch; });
           if (ch) cb({ changed: true, coll });
-        }, (e) => setState('error', e.message)));
+        }, listenError));
       }
     } catch (e) {
       db = null;
@@ -193,7 +202,7 @@
         'auth/too-many-requests': 'Too many tries. Wait a few minutes, then try again.',
         'auth/user-disabled': 'This shop login is turned off in Firebase.',
       };
-      setState('error', msgs[e.code] || (e.message || String(e)));
+      setState('error', msgs[e.code] || friendly(e));
     }
   }
 
@@ -227,6 +236,12 @@
     return true;
   }
 
+  // After the phone screen was off, make Firestore reconnect now instead of waiting (cheap: it resumes, no full re-read).
+  function kick() {
+    if (!db || !db.disableNetwork) return;
+    try { db.disableNetwork().then(() => db.enableNetwork()).catch(() => {}); } catch (e) { /* ignore */ }
+  }
+
   function stop() { unsub.splice(0).forEach((f) => { try { f(); } catch (e) { /* ignore */ } }); db = null; setState('off'); }
 
   // Firestore security rules that only let the shop's own login read or write.
@@ -239,5 +254,5 @@ service cloud.firestore {
   }
 }`;
 
-  root.Sync = { ATT_BEFORE, start, stop, push, resetAll, clearRange, applyClears: (data, list) => { D = D || data; return applyClears(list); }, config, setConfig, parseConfig, rules, state: () => state, SHOP_FIREBASE };
+  root.Sync = { ATT_BEFORE, start, stop, push, kick, resetAll, clearRange, applyClears: (data, list) => { D = D || data; return applyClears(list); }, config, setConfig, parseConfig, rules, state: () => state, SHOP_FIREBASE };
 })(typeof self !== 'undefined' ? self : this);
