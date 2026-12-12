@@ -2528,6 +2528,9 @@
     if (Sync.state().status === 'error') { syncRetryAt = 0; retrySync(); } else Sync.kick();
   });
   setInterval(retrySync, 60000);
+  // Safety net: every 3 minutes while the screen is on, make the live connection reconnect, in case a phone
+  // network dropped it without telling the app. Cheap: Firestore resumes and only reads what changed.
+  setInterval(() => { if (document.visibilityState === 'visible' && self.Sync && Sync.state().status === 'on') Sync.kick(); }, 180000);
   window.addEventListener('storage', (e) => {
     if (e.key !== Store.KEY || !e.newValue) return;
     const fresh = JSON.parse(e.newValue);
